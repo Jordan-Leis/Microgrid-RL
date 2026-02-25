@@ -21,6 +21,8 @@ def main():
     ap.add_argument('--cfg', type=str, default='configs/default.yaml', help='Path to config file')
     ap.add_argument('--seed', type=int, default=0, help='Random seed')
     ap.add_argument('--total_timesteps', type=int, default=200_000, help='Total training timesteps')
+    ap.add_argument('--start', type=str, default='2019-01-01', help='Training data start date')
+    ap.add_argument('--end', type=str, default='2023-12-31', help='Training data end date')
     ap.add_argument('--scenario', type=str, default=None, help='Scenario name (default: auto-generated)')
     ap.add_argument('--log_freq', type=int, default=1000, help='Log metrics every N timesteps')
     ap.add_argument('--wandb', action='store_true', help='Enable Weights & Biases logging')
@@ -54,7 +56,8 @@ def main():
     )
 
     def make_env():
-        env = build_env(args.cfg, args.lat, args.lon, args.days)
+        env = build_env(args.cfg, args.lat, args.lon, args.days,
+                        start=args.start, end=args.end)
         return Monitor(env)
 
     env = DummyVecEnv([make_env])

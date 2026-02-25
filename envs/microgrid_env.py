@@ -147,6 +147,7 @@ class MicrogridEnv(gym.Env):
         self._off_steps = 0
         # Track maintenance hours for budget enforcement
         self._total_operation_hours = 0.0
+        self._maintenance_charged_hours = 0.0  # over-budget hours already penalised
 
         # ---- Added: episode metrics/state that must always exist ----
         self.battery_cycle_kwh = 0.0
@@ -203,6 +204,7 @@ class MicrogridEnv(gym.Env):
 
         # Reset maintenance tracking
         self._total_operation_hours = 0.0
+        self._maintenance_charged_hours = 0.0
 
         # ---- Added: reset episode-scoped metrics ----
         self.battery_cycle_kwh = 0.0
@@ -356,12 +358,17 @@ class MicrogridEnv(gym.Env):
         self._fuel = fuel_abs / self.fuel_tank_l if self.fuel_tank_l > 0 else 0.0
 
         # ------------------ Maintenance cost calculation ---- #
+        # Charge only the INCREMENTAL over-budget hours each step.
+        # Without this, the cumulative penalty would be re-applied every step,
+        # causing the reward to grow quadratically and dominate the signal.
         maintenance_cost = 0.0
         if self.maintenance_hours_budget_per_week > 0.0:
             elapsed_weeks = (self._t * self.dt) / (7.0 * 24.0)
             budget_hours = elapsed_weeks * self.maintenance_hours_budget_per_week
             over_budget_hours = max(0.0, self._total_operation_hours - budget_hours)
-            maintenance_cost = over_budget_hours * self.maintenance_cost_per_hour_over_budget
+            newly_over = max(0.0, over_budget_hours - self._maintenance_charged_hours)
+            maintenance_cost = newly_over * self.maintenance_cost_per_hour_over_budget
+            self._maintenance_charged_hours = over_budget_hours
 
         # ------------------ Power balance ------------------ #
         supply = e_solar + max(0.0, e_batt_ac) + e_diesel

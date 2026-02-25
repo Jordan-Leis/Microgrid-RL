@@ -10,6 +10,8 @@ sb3-contrib>=2.3.0
 torch>=2.2
 tqdm>=4.66
 rainflow
+scipy>=1.11
+pyarrow>=14
 
 # Optional - W&B integration
 wandb

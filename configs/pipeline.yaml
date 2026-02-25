@@ -1,0 +1,28 @@
+eval:
+  models_root: outputs/metrics
+  algorithms: all          # "all" discovers from models_root, or comma-sep list
+  seeds: all               # "all" discovers from models_root, or list of ints
+  eval_episodes: 50
+  deterministic: true
+  out_dir: results/raw
+
+tidy:
+  raw_dir: results/raw
+  out_dir: results/tidy
+
+validate:
+  energy_tolerance: 0.05       # fractional tolerance for energy-balance check
+  variance_threshold: 0.5      # relative std/mean threshold for seed variance warning
+
+stats:
+  ci_method: bootstrap         # bootstrap | se
+  n_resamples: 9999
+  confidence: 0.95
+  significance: false          # enable pairwise tests + Holm-Bonferroni
+  effect_size: hedges_g        # hedges_g | cliffs_delta
+
+plot:
+  out_dir: reports/figures
+  style: scripts/plot/style.mplstyle
+  figures: all                 # "all" or comma-separated figure IDs
+  dpi: 200
