@@ -1,6 +1,6 @@
 time:
-  step_hours: 1
-  episode_days: 120
+  step_hours: 0.5
+  episode_days: 365
 
 location:
   lat: -1.2921
