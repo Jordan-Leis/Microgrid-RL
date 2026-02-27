@@ -1,13 +1,12 @@
 import argparse
 import csv
 import os
-import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any
 
 
-import gym
+import gymnasium as gym
 import numpy as np
 
 
@@ -41,6 +40,7 @@ def detect_success(info: Dict[str, Any]) -> int:
 
 def evaluate_model(model_path: str, env_id: str, num_episodes: int, seed: int, out_dir: str, max_episode_steps: int = None):
     os.makedirs(out_dir, exist_ok=True)
+    print("[DEPRECATED] scripts/evaluate_model.py is legacy and generic. Prefer project pipeline scripts.")
 
 
     # Load model
@@ -65,14 +65,13 @@ def evaluate_model(model_path: str, env_id: str, num_episodes: int, seed: int, o
         env._max_episode_steps = max_episode_steps
 
 
-    env.seed(seed)
     np.random.seed(seed)
 
 
     results = []
 
 
-    obs = env.reset()
+    obs, _ = env.reset(seed=seed)
     for ep in range(1, num_episodes + 1):
         done = False
         ep_reward = 0.0
@@ -80,10 +79,11 @@ def evaluate_model(model_path: str, env_id: str, num_episodes: int, seed: int, o
         infos = None
 
 
-        obs = env.reset()
+        obs, _ = env.reset(seed=seed + ep)
         while True:
             action, _ = model.predict(obs, deterministic=True)
-            obs, reward, done, info = env.step(action)
+            obs, reward, terminated, truncated, info = env.step(action)
+            done = bool(terminated or truncated)
             ep_reward += float(reward)
             ep_len += 1
             infos = info
@@ -131,11 +131,11 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
 
-evaluate_model(
-    model_path=args.model_path,
-    env_id=args.env_id,
-    num_episodes=args.num_episodes,
-    seed=args.seed,
-    out_dir=args.out_dir,
-    max_episode_steps=args.max_episode_steps,
-)
+    evaluate_model(
+        model_path=args.model_path,
+        env_id=args.env_id,
+        num_episodes=args.num_episodes,
+        seed=args.seed,
+        out_dir=args.out_dir,
+        max_episode_steps=args.max_episode_steps,
+    )

@@ -2,6 +2,7 @@
 Custom Stable-Baselines3 callback for structured metrics logging.
 """
 from __future__ import annotations
+from collections import deque
 import numpy as np
 from stable_baselines3.common.callbacks import BaseCallback
 from typing import Optional
@@ -79,7 +80,7 @@ class StructuredMetricsCallback(BaseCallback):
         # Episode tracking (one accumulator per env, initialized in _on_training_start)
         self.episode_accumulators: list[EpisodeMetricsAccumulator] = []
         self.episode_count = 0
-        self.completed_episodes_metrics = []
+        self.completed_episodes_metrics = deque(maxlen=5000)
         
     def _on_training_start(self) -> None:
         """Called at the beginning of training."""
@@ -153,7 +154,7 @@ class StructuredMetricsCallback(BaseCallback):
         # Add latest episode metrics if available
         if self.completed_episodes_metrics:
             # Use rolling average of last few episodes
-            recent_episodes = self.completed_episodes_metrics[-10:]
+            recent_episodes = list(self.completed_episodes_metrics)[-10:]
 
             for key in ['total_reward', 'episode_length',
                         'unmet_kwh', 'diesel_liters', 'curtailment_kwh',

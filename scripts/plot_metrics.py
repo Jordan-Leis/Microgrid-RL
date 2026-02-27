@@ -4,19 +4,32 @@ import argparse
 import os
 
 def plot_metrics(log_path, save_dir=None):
+    print("[DEPRECATED] scripts/plot_metrics.py is legacy. Prefer: python -m scripts.plot.make_all")
     df = pd.read_csv(log_path)
 
-    # Check if required metrics (reward and fuel) exist in CSV file
-    required = ["reward", "fuel"]
-    for col in required:
-        if col not in df.columns:
-            raise ValueError(f"Missing required column '{col}' in {log_path}")
-        
+    # Support current logger schema first, then legacy fallbacks.
+    y_candidates = [
+        ("mean_reward", "reward"),
+        ("diesel_liters", "fuel"),
+    ]
+    required = []
+    for primary, legacy in y_candidates:
+        if primary in df.columns:
+            required.append(primary)
+        elif legacy in df.columns:
+            required.append(legacy)
+        else:
+            raise ValueError(
+                f"Missing both '{primary}' and legacy '{legacy}' in {log_path}"
+            )
+
     # Determine x-axis (timesteps)
-    if "step" in df.columns: # if there is a step column
+    if "timestep" in df.columns:
+        x = df["timestep"]
+    elif "step" in df.columns:
         x = df["step"]
     else:
-        x = range(len(df)) # take number of rows
+        x = range(len(df))
     x_title = "Timesteps"
 
     if save_dir:

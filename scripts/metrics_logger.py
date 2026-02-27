@@ -70,6 +70,8 @@ class MetricsLogger:
         # Tracking
         self.start_time = time.time()
         self.metrics_history = []
+        self._rows_since_flush = 0
+        self._flush_every = 10
     
     def _get_csv_header(self) -> list[str]:
         """Define CSV header columns."""
@@ -152,7 +154,10 @@ class MetricsLogger:
         
         # Write to CSV
         self.csv_writer.writerow(row)
-        self.csv_file.flush()
+        self._rows_since_flush += 1
+        if self._rows_since_flush >= self._flush_every:
+            self.csv_file.flush()
+            self._rows_since_flush = 0
         
         # Store for summary
         self.metrics_history.append(metrics)
@@ -201,6 +206,7 @@ class MetricsLogger:
     def close(self):
         """Close CSV file."""
         if self.csv_file:
+            self.csv_file.flush()
             self.csv_file.close()
             self.csv_file = None
             self.csv_writer = None
