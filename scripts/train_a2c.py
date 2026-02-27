@@ -6,13 +6,13 @@ from stable_baselines3 import A2C
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
-from scripts.train_common import build_env
 from scripts.metrics_logger import MetricsLogger, make_run_id
 from scripts.callbacks import StructuredMetricsCallback
 
 
 def _make_single_env(cfg_path, lat, lon, days, start, end, seed, location_cfg, env_idx):
     """Module-level factory for SubprocVecEnv picklability. Each worker gets seed offset."""
+    from scripts.train_common import build_env
     env = build_env(cfg_path, lat, lon, days, start=start, end=end,
                     seed=seed + env_idx, location_cfg_path=location_cfg)
     return Monitor(env)
@@ -37,9 +37,10 @@ def main():
     ap.add_argument('--cfg-algo', type=str, default=None, help='Algorithm hyperparameter config YAML')
     ap.add_argument('--n-envs', type=int, default=1, help='Parallel envs: >1 uses SubprocVecEnv for faster GPU feeding')
     args = ap.parse_args()
+    from scripts.train_common import load_effective_config, persist_effective_config
 
     # Load config for metrics
-    cfg = yaml.safe_load(open(args.cfg, 'r'))
+    cfg = load_effective_config(args.cfg, location_cfg_path=args.location_cfg)
     
     # Create scenario name if not provided
     scenario = args.scenario or f"lat{args.lat:.2f}_lon{args.lon:.2f}_{args.days}d"
@@ -55,6 +56,7 @@ def main():
         seed=args.seed,
         config_path=args.cfg
     )
+    persist_effective_config(metrics_logger.run_dir, cfg)
 
     env_fns = [functools.partial(_make_single_env, args.cfg, args.lat, args.lon, args.days,
                                   args.start, args.end, args.seed, args.location_cfg, i)

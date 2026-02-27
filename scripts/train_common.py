@@ -1,5 +1,7 @@
 from __future__ import annotations
 import os
+from pathlib import Path
+from copy import deepcopy
 import numpy as np
 import pandas as pd
 import yaml
@@ -36,6 +38,57 @@ def synthetic_load(n_steps: int, base_kwh_per_hour: float, evening_mult: float,
         val *= max(0.0, rng.normal(1.0, noise_std))
         load[t] = val
     return load
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    """
+    Recursively merge two dictionaries.
+    Values in override take precedence over base.
+    """
+    out = deepcopy(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = deepcopy(v)
+    return out
+
+
+def load_effective_config(cfg_path: str, location_cfg_path: str | None = None) -> dict:
+    """
+    Load base config and apply optional location overrides.
+    """
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+
+    if location_cfg_path and os.path.exists(location_cfg_path):
+        with open(location_cfg_path, "r", encoding="utf-8") as f:
+            loc_overrides = yaml.safe_load(f) or {}
+        cfg = _deep_merge(cfg, loc_overrides)
+
+    return cfg
+
+
+def persist_effective_config(run_dir: str | Path, cfg: dict) -> tuple[Path, Path]:
+    """
+    Persist merged config files for reproducible training/evaluation parity.
+
+    Writes:
+      - config.yaml            (authoritative run config for downstream tools)
+      - effective_config.yaml  (explicit merged config snapshot)
+    """
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    config_path = run_dir / "config.yaml"
+    effective_path = run_dir / "effective_config.yaml"
+
+    with open(config_path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(cfg, f, sort_keys=False)
+    with open(effective_path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(cfg, f, sort_keys=False)
+
+    return config_path, effective_path
 
 
 def _resample_ghi_pvlib(df: pd.DataFrame, lat: float, lon: float, freq: str = '30min') -> pd.DataFrame:
@@ -96,16 +149,10 @@ def build_env(cfg_path: str, lat: float, lon: float, days: int,
     location_cfg_path : optional YAML with location-specific overrides (deep-merged over
                         cfg_path; only changed keys need to be listed)
     """
-    cfg = yaml.safe_load(open(cfg_path, 'r'))
-
-    # Apply location-specific parameter overrides (e.g. panel area, battery capacity)
-    if location_cfg_path and os.path.exists(location_cfg_path):
-        loc_overrides = yaml.safe_load(open(location_cfg_path, 'r'))
-        for section, vals in loc_overrides.items():
-            if isinstance(vals, dict) and section in cfg and isinstance(cfg[section], dict):
-                cfg[section].update(vals)
-            else:
-                cfg[section] = vals
+    cfg = load_effective_config(cfg_path, location_cfg_path=location_cfg_path)
+    cfg.setdefault("location", {})
+    cfg["location"]["lat"] = float(lat)
+    cfg["location"]["lon"] = float(lon)
 
     tz = cfg.get("location", {}).get("tz", "UTC")
     parameters = cfg.get("location", {}).get("parameters", "ALLSKY_SFC_SW_DWN,CLRSKY_SFC_SW_DWN,T2M")
