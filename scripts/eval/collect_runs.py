@@ -14,6 +14,7 @@ _RUN_ID_RE = re.compile(r"^([a-z0-9]+)_(.+)_(\d+)$")
 
 def collect_runs(
     models_root: str | Path = "outputs/metrics",
+    models_dir: str | Path | None = None,
     algorithms: list[str] | None = None,
     seeds: list[int] | None = None,
 ) -> list[str]:
@@ -29,13 +30,17 @@ def collect_runs(
     Returns:
         Sorted list of run_id strings.
     """
-    models_root = Path(models_root)
-    models_dir = models_root.parent.parent / "outputs" / "models"
-    # Handle both relative and absolute paths gracefully
-    repo_root = Path(models_root).resolve()
-    while repo_root.name != "Microgrid-RL" and repo_root != repo_root.parent:
-        repo_root = repo_root.parent
-    models_dir = repo_root / "outputs" / "models"
+    models_root = Path(models_root).resolve()
+    if models_dir is not None:
+        models_dir = Path(models_dir).resolve()
+    else:
+        candidates = [
+            models_root.parent / "models",                  # outputs/metrics -> outputs/models
+            models_root.parent.parent / "models",           # fallback for nested layouts
+            models_root.parent.parent / "outputs" / "models",
+        ]
+        existing = [p for p in candidates if p.exists()]
+        models_dir = existing[0] if existing else candidates[0]
 
     if not models_root.exists():
         logger.warning("models_root %s does not exist", models_root)

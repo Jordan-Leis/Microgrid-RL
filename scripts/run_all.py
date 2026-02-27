@@ -21,9 +21,71 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+import yaml
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
+
+
+def _cfg_get(cfg: dict, *keys, default=None):
+    cur = cfg
+    for k in keys:
+        if not isinstance(cur, dict) or k not in cur:
+            return default
+        cur = cur[k]
+    return cur
+
+
+def _load_pipeline_defaults(config_path: Path) -> dict:
+    """
+    Load CLI defaults from configs/pipeline.yaml.
+    CLI flags still override these values.
+    """
+    defaults: dict = {}
+    if not config_path.exists():
+        return defaults
+    try:
+        cfg = yaml.safe_load(config_path.read_text()) or {}
+    except Exception as e:
+        logger.warning("Could not parse pipeline config %s: %s", config_path, e)
+        return defaults
+
+    algorithms = _cfg_get(cfg, "eval", "algorithms", default=None)
+    if isinstance(algorithms, str) and algorithms.lower() == "all":
+        algorithms = None
+    elif isinstance(algorithms, list):
+        algorithms = ",".join(str(a) for a in algorithms)
+    seeds = _cfg_get(cfg, "eval", "seeds", default=None)
+    if isinstance(seeds, str) and seeds.lower() == "all":
+        seeds = None
+    elif isinstance(seeds, list):
+        seeds = ",".join(str(s) for s in seeds)
+
+    defaults.update({
+        "models_root": _cfg_get(cfg, "eval", "models_root", default="outputs/metrics"),
+        "algorithms": algorithms,
+        "seeds": seeds,
+        "eval_episodes": int(_cfg_get(cfg, "eval", "eval_episodes", default=50)),
+        "deterministic": bool(_cfg_get(cfg, "eval", "deterministic", default=True)),
+        "raw_dir": _cfg_get(
+            cfg,
+            "eval",
+            "out_dir",
+            default=_cfg_get(cfg, "tidy", "raw_dir", default="results/raw"),
+        ),
+        "tidy_dir": _cfg_get(cfg, "tidy", "out_dir", default="results/tidy"),
+        "energy_tolerance": float(_cfg_get(cfg, "validate", "energy_tolerance", default=0.05)),
+        "variance_threshold": float(_cfg_get(cfg, "validate", "variance_threshold", default=0.5)),
+        "significance": bool(_cfg_get(cfg, "stats", "significance", default=False)),
+        "ci_method": _cfg_get(cfg, "stats", "ci_method", default="bootstrap"),
+        "n_resamples": int(_cfg_get(cfg, "stats", "n_resamples", default=9999)),
+        "confidence": float(_cfg_get(cfg, "stats", "confidence", default=0.95)),
+        "effect_size": _cfg_get(cfg, "stats", "effect_size", default="hedges_g"),
+        "figures": _cfg_get(cfg, "plot", "figures", default="all"),
+        "out_dir": _cfg_get(cfg, "plot", "out_dir", default="reports/figures"),
+        "style": _cfg_get(cfg, "plot", "style", default="scripts/plot/style.mplstyle"),
+    })
+    return defaults
 
 
 def _run_stage(stage_name: str, cmd: list[str]) -> int:
@@ -81,15 +143,22 @@ def _write_run_report(
 
 
 def main() -> None:
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--config", default="configs/pipeline.yaml",
+                     help="Pipeline config YAML (CLI flags override)")
+    pre_args, _ = pre.parse_known_args()
+    cfg_defaults = _load_pipeline_defaults(Path(pre_args.config))
+
     p = argparse.ArgumentParser(
-        description="Full pipeline orchestrator: eval → tidy → validate → stats → figures"
+        description="Full pipeline orchestrator: eval → tidy → validate → stats → figures",
+        parents=[pre],
     )
     # Eval flags (passed through to run_eval)
     p.add_argument("--models-root", default="outputs/metrics")
     p.add_argument("--algorithms", default=None, help="Comma-separated algorithm names")
     p.add_argument("--seeds", default=None, help="Comma-separated seed ints")
     p.add_argument("--eval-episodes", type=int, default=50)
-    p.add_argument("--deterministic", action="store_true", default=True)
+    p.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--run-manifest", default=None)
 
     # Tidy flags
@@ -101,7 +170,11 @@ def main() -> None:
     p.add_argument("--variance-threshold", type=float, default=0.5)
 
     # Stats flags
-    p.add_argument("--significance", action="store_true", default=False)
+    p.add_argument("--significance", action=argparse.BooleanOptionalAction, default=False)
+    p.add_argument("--ci-method", choices=["bootstrap", "se"], default="bootstrap")
+    p.add_argument("--n-resamples", type=int, default=9999)
+    p.add_argument("--confidence", type=float, default=0.95)
+    p.add_argument("--effect-size", choices=["hedges_g", "cliffs_delta"], default="hedges_g")
 
     # Figures flags
     p.add_argument("--figures", default="all")
@@ -119,6 +192,7 @@ def main() -> None:
 
     p.add_argument("--overwrite", action="store_true", default=False)
 
+    p.set_defaults(**cfg_defaults)
     args = p.parse_args()
 
     tidy_path = Path(args.tidy_dir) / "master.parquet"
@@ -144,8 +218,9 @@ def main() -> None:
             cmd += ["--run-manifest", args.run_manifest]
         if args.overwrite:
             cmd += ["--overwrite"]
-        if args.deterministic:
-            cmd += ["--deterministic"]
+        cmd += ["--deterministic"] if args.deterministic else ["--no-deterministic"]
+        if args.rollout_logs:
+            cmd += ["--rollout-logs", args.rollout_logs]
 
         rc = _run_stage("eval", cmd)
         stages_run.append("eval")
@@ -184,6 +259,11 @@ def main() -> None:
                "--tidy", str(tidy_path),
                "--energy-tolerance", str(args.energy_tolerance),
                "--variance-threshold", str(args.variance_threshold)]
+        validate_raw_dir = args.raw_dir
+        if validate_raw_dir:
+            cmd += ["--raw-dir", validate_raw_dir]
+        if args.rollout_logs:
+            cmd += ["--rollout-dir", args.rollout_logs]
 
         rc = _run_stage("validate", cmd)
         stages_run.append("validate")
@@ -203,7 +283,11 @@ def main() -> None:
         try:
             cmd = [sys.executable, "-m", "scripts.stats.export_tables",
                    "--tidy", str(tidy_path),
-                   "--out-dir", "reports/tables"]
+                   "--out-dir", "reports/tables",
+                   "--ci-method", args.ci_method,
+                   "--n-resamples", str(args.n_resamples),
+                   "--confidence", str(args.confidence),
+                   "--effect-size", args.effect_size]
             if args.significance:
                 cmd += ["--significance"]
             rc = _run_stage("stats", cmd)

@@ -47,6 +47,16 @@ def main() -> None:
         default=0.5,
         help="Relative std threshold for seed variance warning (default: 0.5)",
     )
+    p.add_argument(
+        "--raw-dir",
+        default=None,
+        help="Optional raw eval directory with {run_id}/rollout.csv logs",
+    )
+    p.add_argument(
+        "--rollout-dir",
+        default=None,
+        help="Optional rollout logs directory with {run_id}/rollout.csv files",
+    )
     args = p.parse_args()
 
     tidy_path = Path(args.tidy)
@@ -86,7 +96,14 @@ def main() -> None:
 
     # --- Hard check 3: Energy balance ---
     logger.info("Running energy balance check (tolerance=%.4f)...", args.energy_tolerance)
-    energy_errors = check_energy_balance(df, tolerance=args.energy_tolerance)
+    raw_dir = Path(args.raw_dir) if args.raw_dir else (tidy_path.parent.parent / "raw")
+    rollout_dir = Path(args.rollout_dir) if args.rollout_dir else None
+    energy_errors = check_energy_balance(
+        df,
+        tolerance=args.energy_tolerance,
+        raw_dir=raw_dir if raw_dir.exists() else None,
+        rollout_dir=rollout_dir if rollout_dir and rollout_dir.exists() else None,
+    )
     if energy_errors:
         for e in energy_errors:
             logger.error("ENERGY: %s", e)
@@ -95,7 +112,6 @@ def main() -> None:
         logger.info("Energy balance check: PASS")
 
     # --- Warning: Episode consistency (soft check) ---
-    raw_dir = tidy_path.parent.parent / "raw"
     if raw_dir.exists():
         logger.info("Running episode consistency check...")
         consistency_warnings = check_episode_consistency(raw_dir)
