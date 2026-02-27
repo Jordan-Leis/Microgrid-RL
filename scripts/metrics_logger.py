@@ -188,7 +188,13 @@ class MetricsLogger:
         if additional_info:
             summary.update(additional_info)
         
-        # Write JSON
+        # Write JSON — convert numpy scalars to native Python types for serialization
+        def _to_native(v):
+            if hasattr(v, 'item'):
+                return v.item()
+            return v
+        summary = {k: _to_native(v) for k, v in summary.items()}
+
         with open(self.summary_path, 'w') as f:
             json.dump(summary, f, indent=2)
     

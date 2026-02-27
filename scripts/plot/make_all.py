@@ -36,17 +36,18 @@ _MVP_FIGURES = {"metric_comparison", "learning_curves", "seed_variability", "par
 
 _FIGURE_REGISTRY: dict[str, str] = {
     # MVP
-    "metric_comparison":   "scripts.plot.metric_comparison",
-    "learning_curves":     "scripts.plot.learning_curves",
-    "seed_variability":    "scripts.plot.seed_variability",
-    "pareto":              "scripts.plot.pareto",
-    # Extended (Phase 5) — modules not yet created; registered here for CLI awareness
-    "radar":               "scripts.plot.radar",
+    "metric_comparison":    "scripts.plot.metric_comparison",
+    "learning_curves":      "scripts.plot.learning_curves",
+    "seed_variability":     "scripts.plot.seed_variability",
+    "pareto":               "scripts.plot.pareto",
+    # Extended (Phase 5)
+    "location_comparison":  "scripts.plot.location_comparison",
+    "radar":                "scripts.plot.radar",
     "scenario_sensitivity": "scripts.plot.scenario_sensitivity",
-    "time_series":         "scripts.plot.time_series",
-    "diesel_stability":    "scripts.plot.diesel_stability",
-    "structural_grouped":  "scripts.plot.structural_grouped",
-    "cross_climate":       "scripts.plot.cross_climate",
+    "time_series":          "scripts.plot.time_series",
+    "diesel_stability":     "scripts.plot.diesel_stability",
+    "structural_grouped":   "scripts.plot.structural_grouped",
+    "cross_climate":        "scripts.plot.cross_climate",
 }
 
 _FUNCTION_MAP: dict[str, str] = {
@@ -54,6 +55,7 @@ _FUNCTION_MAP: dict[str, str] = {
     "learning_curves":      "plot_learning_curves",
     "seed_variability":     "plot_seed_variability",
     "pareto":               "plot_pareto",
+    "location_comparison":  "plot_location_comparison",
     "radar":                "plot_radar",
     "scenario_sensitivity": "plot_scenario_sensitivity",
     "time_series":          "plot_time_series",

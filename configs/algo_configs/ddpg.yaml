@@ -1,0 +1,16 @@
+# DDPG hyperparameters tuned for year-length microgrid episodes (17,520 steps at 30-min)
+# GPU-optimized: train_freq=256, gradient_steps=8, batch=4096
+#   → ~892 sps (14x faster). DDPG uses fewer gradient_steps than SAC for stability.
+# noise_type: OU for time-correlated exploration in physical control tasks
+# net_arch [256,256]: standard for continuous control.
+learning_rate: 1.0e-4
+buffer_size: 500000
+batch_size: 4096
+tau: 0.005
+gamma: 0.99
+noise_type: ou
+noise_std: 0.15
+train_freq: 256
+gradient_steps: 8
+policy_kwargs:
+  net_arch: [256, 256]

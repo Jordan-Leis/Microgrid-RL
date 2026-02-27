@@ -1,13 +1,21 @@
 import argparse
+import functools
 import os
 import yaml
 from stable_baselines3 import A2C
 from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import DummyVecEnv
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
 from scripts.train_common import build_env
 from scripts.metrics_logger import MetricsLogger, make_run_id
 from scripts.callbacks import StructuredMetricsCallback
+
+
+def _make_single_env(cfg_path, lat, lon, days, start, end, seed, location_cfg, env_idx):
+    """Module-level factory for SubprocVecEnv picklability. Each worker gets seed offset."""
+    env = build_env(cfg_path, lat, lon, days, start=start, end=end,
+                    seed=seed + env_idx, location_cfg_path=location_cfg)
+    return Monitor(env)
 
 
 def main():
@@ -25,6 +33,9 @@ def main():
     ap.add_argument('--wandb', action='store_true', help='Enable Weights & Biases logging')
     ap.add_argument('--wandb-project', type=str, default='microgrid-rl', help='W&B project name')
     ap.add_argument('--wandb-entity', type=str, default=None, help='W&B entity (username/team)')
+    ap.add_argument('--location_cfg', type=str, default=None, help='Location-specific config override YAML')
+    ap.add_argument('--cfg-algo', type=str, default=None, help='Algorithm hyperparameter config YAML')
+    ap.add_argument('--n-envs', type=int, default=1, help='Parallel envs: >1 uses SubprocVecEnv for faster GPU feeding')
     args = ap.parse_args()
 
     # Load config for metrics
@@ -45,13 +56,12 @@ def main():
         config_path=args.cfg
     )
 
-    def make_env():
-        env = build_env(args.cfg, args.lat, args.lon, args.days,
-                        start=args.start, end=args.end)
-        return Monitor(env)
-
-    env = DummyVecEnv([make_env])
-    model = A2C('MlpPolicy', env, verbose=1, seed=args.seed)
+    env_fns = [functools.partial(_make_single_env, args.cfg, args.lat, args.lon, args.days,
+                                  args.start, args.end, args.seed, args.location_cfg, i)
+               for i in range(args.n_envs)]
+    env = SubprocVecEnv(env_fns, start_method='fork') if args.n_envs > 1 else DummyVecEnv(env_fns)
+    hp = yaml.safe_load(open(args.cfg_algo)) if args.cfg_algo and os.path.exists(args.cfg_algo) else {}
+    model = A2C('MlpPolicy', env, verbose=1, seed=args.seed, device='auto', **hp)
     
     # Create callback with environment parameters from config
     callback = StructuredMetricsCallback(

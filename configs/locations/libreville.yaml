@@ -1,0 +1,16 @@
+# Location: Libreville, Gabon (Equatorial Rainforest) — lat 0.3901, lon 9.4536
+# Climate: Tropical rainforest | Peak sun hours: ~4 h/day
+# Sizing rationale: persistent cloud cover → larger panels; high multi-day variability → larger battery.
+solar:
+  panel_area_m2: 70.0
+
+battery:
+  capacity_kwh: 100.0
+  max_charge_kw: 25.0
+  max_discharge_kw: 25.0
+
+diesel:
+  rated_kw: 30.0
+
+load:
+  base_kwh_per_hour: 1.8

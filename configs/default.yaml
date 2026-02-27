@@ -41,8 +41,8 @@ diesel:
   auto_refuel: true
   refuel_threshold_pct: 0.2  # Refuel threshold
   refuel_target_pct: 0.95    # Refuel target
-  refuel_cost_per_liter: 1.5
-  refuel_delivery_fee: 25.0   # Delivery fee per refuel event?
+  refuel_cost_per_liter: 0.0  # unused — per-liter cost already charged via fuel_cost_per_liter at burn time
+  refuel_delivery_fee: 25.0  # flat logistics fee charged per refuel delivery event
   # Maintenance budget
   maintenance_hours_budget_per_week: 5.0  # Hours of operation allowed per week
   maintenance_cost_per_hour_over_budget: 10.0  

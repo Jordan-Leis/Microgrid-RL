@@ -60,6 +60,17 @@ class MicrogridEnv(gym.Env):
         self.load = np.asarray(load_series, dtype=float)
         assert len(self.df) >= len(self.load), "solar/load length mismatch"
 
+        # Pre-extract frequently accessed columns as numpy arrays.
+        # Eliminates ~66% of per-step time (3 pandas iloc calls → direct array indexing).
+        self._arr_ghi  = self.df["ALLSKY_SFC_SW_DWN"].to_numpy(dtype=float)
+        self._arr_temp = self.df["T2M"].to_numpy(dtype=float)
+        if "frac_hour" in self.df.columns:
+            self._arr_time     = self.df["frac_hour"].to_numpy(dtype=float)
+            self._use_frac_hour = True
+        else:
+            self._arr_time     = self.df["hour_of_day"].to_numpy(dtype=float)
+            self._use_frac_hour = False
+
         # --- Spaces ---
         # a_batt in [-1..1], a_diesel in [0..1]
         self.action_space = spaces.Box(
@@ -137,7 +148,8 @@ class MicrogridEnv(gym.Env):
         self.min_off_steps = int(round(self.min_off_hours / self.dt)) if self.min_off_hours > 0 else 0
 
         # Runtime state
-        self._t = 0               # current time index (position in data)
+        self._t = 0               # current time index (absolute position in data)
+        self._steps_taken = 0     # steps taken in current episode (for truncation)
         self._soc = None          # state of charge [0..1]
         self._fuel = None         # fuel level [0..1]
         # Genset state for min on/off and startup penalties
@@ -166,13 +178,11 @@ class MicrogridEnv(gym.Env):
             t = self._t
         t = int(min(t, len(self.df) - 1))  # clamp for safety
 
-        row = self.df.iloc[t]
-        # Feature engineering
-        hour_norm = float(row["hour_of_day"]) / 23.0
-
-        ghi = float(row["ALLSKY_SFC_SW_DWN"])  # kWh/m^2 over the step
-        temp_norm = float(row["T2M"]) / 50.0
-        load_kwh = float(self.load[t])
+        # Fast numpy array lookups (pre-extracted at __init__ to avoid per-step pandas overhead)
+        ghi       = self._arr_ghi[t]  / 1000.0   # W/m² → kW/m²
+        temp_norm = self._arr_temp[t] / 50.0
+        hour_norm = self._arr_time[t] / (23.5 if self._use_frac_hour else 23.0)
+        load_kwh  = self.load[t]
 
         obs = np.array(
             [
@@ -191,8 +201,20 @@ class MicrogridEnv(gym.Env):
     # Gym API
     # --------------------------------------------------------------------- #
     def reset(self, seed: int | None = None, options=None):
-        super().reset(seed=seed)
-        self._t = 0
+        super().reset(seed=seed)  # initialises self.np_random
+
+        # --- Episode start offset (fix: training sees full multi-year dataset) ---
+        # Callers may pass options={'start_offset': N} to pin the start (used in eval).
+        # Otherwise a random offset is sampled from [0, len(df) - episode_steps].
+        options = options or {}
+        max_start = max(0, len(self.df) - self._episode_steps)
+        if 'start_offset' in options:
+            self._t = int(options['start_offset'])
+        elif max_start > 0:
+            self._t = int(self.np_random.integers(0, max_start + 1))
+        else:
+            self._t = 0
+        self._steps_taken = 0
         self._soc = float(self.cfg["battery"]["soc_init_pct"])
         self._fuel = float(self.cfg["diesel"]["fuel_init_pct"])
 
@@ -295,8 +317,10 @@ class MicrogridEnv(gym.Env):
             self._total_operation_hours += self.dt
 
         # ------------------ PV generation ------------------ #
-        ghi = float(self.df.iloc[self._t]["ALLSKY_SFC_SW_DWN"])  # kWh/m^2
-        temp_C = float(self.df.iloc[self._t]["T2M"])
+        # NASA POWER ALLSKY_SFC_SW_DWN is in W/m²; convert to kW/m² so that
+        # multiplying by panel_area (m²) × efficiency × derate × dt (h) yields kWh.
+        ghi    = self._arr_ghi[self._t]  / 1000.0   # W/m² → kW/m²
+        temp_C = self._arr_temp[self._t]
 
         # ------------------ Temperature-dependent battery efficiency ------------------ #
         eta_temp = np.sqrt(self.batt_eta_rt) * (1.0 + self.temp_coeff * (temp_C - 25.0) / 100)
@@ -352,7 +376,9 @@ class MicrogridEnv(gym.Env):
                 add = max(0.0, target_l - fuel_abs)
                 if add > 0:
                     refueled_liters = add
-                    refuel_cost = add * self.refuel_cost_per_liter + self.refuel_delivery_fee
+                    # Only charge the flat delivery fee — per-liter fuel cost is already
+                    # accounted for in the per-step liters_used × fuel_cost term.
+                    refuel_cost = self.refuel_delivery_fee
                     fuel_abs = min(self.fuel_tank_l, fuel_abs + add)
 
         self._fuel = fuel_abs / self.fuel_tank_l if self.fuel_tank_l > 0 else 0.0
@@ -400,7 +426,8 @@ class MicrogridEnv(gym.Env):
 
         # ------------------ Time advance ------------------- #
         next_t = self._t + 1
-        truncated = (next_t >= self._episode_steps) or (next_t >= len(self.load))
+        self._steps_taken += 1
+        truncated = (self._steps_taken >= self._episode_steps) or (next_t >= len(self.load))
         terminated = False
 
         # Update genset counters for min on/off tracking

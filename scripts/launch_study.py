@@ -10,6 +10,7 @@ Usage:
                                    [--days N] [--seeds 0,1,...,9]
                                    [--algorithms sac,ddpg,...]
                                    [--locations niamey,kumasi,...]
+                                   [--jobs N]
 
 Examples:
     # Full study (300 runs)
@@ -20,9 +21,13 @@ Examples:
 
     # Resume interrupted study (skips completed runs)
     python scripts/launch_study.py
+
+    # Parallel training (4 concurrent runs)
+    python scripts/launch_study.py --jobs 4
 """
 from __future__ import annotations
 import argparse
+import concurrent.futures
 import json
 import logging
 import subprocess
@@ -58,6 +63,25 @@ LOCATIONS: list[tuple[float, float, str]] = [
 
 LOCATION_KEYS = {name.lower(): (lat, lon) for lat, lon, name in LOCATIONS}
 
+# Per-location equipment config overrides (Fix 6: uniform params replaced)
+LOCATION_CONFIGS: dict[str, str] = {
+    "niamey":     "configs/locations/niamey.yaml",
+    "kumasi":     "configs/locations/kumasi.yaml",
+    "libreville": "configs/locations/libreville.yaml",
+    "addisababa": "configs/locations/addis_ababa.yaml",
+    "dakar":      "configs/locations/dakar.yaml",
+}
+
+# Per-algorithm tuned hyperparameter configs (Fix 7: default SB3 HPs replaced)
+ALGO_CONFIGS: dict[str, str] = {
+    "sac":  "configs/algo_configs/sac.yaml",
+    "ddpg": "configs/algo_configs/ddpg.yaml",
+    "rppo": "configs/algo_configs/rppo.yaml",
+    "tqc":  "configs/algo_configs/tqc.yaml",
+    "ppo":  "configs/algo_configs/ppo.yaml",
+    "a2c":  "configs/algo_configs/a2c.yaml",
+}
+
 DEFAULT_SEEDS = list(range(10))
 DEFAULT_TOTAL_TIMESTEPS = 5_000_000
 DEFAULT_DAYS = 365
@@ -81,10 +105,14 @@ def _run_training(
     script: str,
     lat: float,
     lon: float,
+    loc_name: str,
     days: int,
     seed: int,
     total_timesteps: int,
     dry_run: bool,
+    location_cfg: str | None = None,
+    cfg_algo: str | None = None,
+    n_envs: int = 1,
 ) -> str:
     """Launch one training run. Returns 'skipped', 'ok', or 'failed'."""
     run_id = _make_run_id(algo, lat, lon, days, seed)
@@ -103,6 +131,13 @@ def _run_training(
         "--start", TRAIN_START,
         "--end",   TRAIN_END,
     ]
+
+    if location_cfg:
+        cmd += ["--location_cfg", location_cfg]
+    if cfg_algo:
+        cmd += ["--cfg-algo", cfg_algo]
+    if n_envs > 1:
+        cmd += ["--n-envs", str(n_envs)]
 
     if dry_run:
         logger.info("DRY   %s  cmd: %s", run_id, " ".join(cmd))
@@ -135,6 +170,11 @@ def main() -> None:
                          + ", ".join(name.lower() for _, _, name in LOCATIONS))
     ap.add_argument("--manifest", type=str, default="study_manifest.json",
                     help="Path to write/update the study manifest")
+    ap.add_argument("--jobs", type=int, default=1,
+                    help="Number of training runs to execute in parallel (default: 1 = sequential)")
+    ap.add_argument("--n-envs", type=int, default=1,
+                    help="Parallel envs per training run via SubprocVecEnv (default: 1). "
+                         "Use 2-4 when --jobs is low to increase GPU utilization per run.")
     args = ap.parse_args()
 
     # Resolve filters
@@ -157,49 +197,81 @@ def main() -> None:
             logger.error("Unknown location(s): %s. Valid: %s",
                          unknown_locs, list(LOCATION_KEYS))
             sys.exit(1)
-        locations = [(LOCATION_KEYS[l][0], LOCATION_KEYS[l][1], l.capitalize())
+        locations = [(LOCATION_KEYS[l][0], LOCATION_KEYS[l][1], l)
                      for l in requested_locs]
     else:
-        locations = LOCATIONS
+        # Use canonical names (lowercase) for config lookup
+        locations = [(lat, lon, name.lower()) for lat, lon, name in LOCATIONS]
 
     total = len(algos) * len(locations) * len(seeds)
     logger.info("Study: %d algos × %d locations × %d seeds = %d runs",
                 len(algos), len(locations), len(seeds), total)
     logger.info("Timesteps per run: %d  |  Episode days: %d",
                 args.total_timesteps, args.days)
+    if args.jobs > 1:
+        logger.info("Parallel mode: %d concurrent jobs", args.jobs)
     if args.dry_run:
         logger.info("DRY-RUN mode — no training will be executed")
+
+    # Build list of all run specs
+    run_specs = [
+        (algo, script, lat, lon, loc_name, args.days, seed, args.total_timesteps,
+         args.dry_run, LOCATION_CONFIGS.get(loc_name), ALGO_CONFIGS.get(algo), args.n_envs)
+        for algo, script in algos.items()
+        for lat, lon, loc_name in locations
+        for seed in seeds
+    ]
 
     manifest: list[dict] = []
     n_ok = n_skip = n_fail = n_dry = 0
 
-    for algo, script in algos.items():
-        for lat, lon, loc_name in locations:
-            for seed in seeds:
-                status = _run_training(
-                    algo, script, lat, lon, args.days, seed,
-                    args.total_timesteps, args.dry_run,
-                )
-                run_id = _make_run_id(algo, lat, lon, args.days, seed)
-                manifest.append({
-                    "run_id": run_id,
-                    "algorithm": algo,
-                    "location": loc_name,
-                    "lat": lat,
-                    "lon": lon,
-                    "seed": seed,
-                    "days": args.days,
-                    "total_timesteps": args.total_timesteps,
-                    "status": status,
-                })
-                if status == "ok":
-                    n_ok += 1
-                elif status == "skipped":
-                    n_skip += 1
-                elif status == "failed":
-                    n_fail += 1
-                elif status == "dry-run":
-                    n_dry += 1
+    def _process_result(status: str, algo: str, lat: float, lon: float,
+                        loc_name: str, seed: int) -> None:
+        nonlocal n_ok, n_skip, n_fail, n_dry
+        run_id = _make_run_id(algo, lat, lon, args.days, seed)
+        manifest.append({
+            "run_id": run_id,
+            "algorithm": algo,
+            "location": loc_name,
+            "lat": lat,
+            "lon": lon,
+            "seed": seed,
+            "days": args.days,
+            "total_timesteps": args.total_timesteps,
+            "status": status,
+        })
+        if status == "ok":
+            n_ok += 1
+        elif status == "skipped":
+            n_skip += 1
+        elif status == "failed":
+            n_fail += 1
+        elif status == "dry-run":
+            n_dry += 1
+
+    if args.jobs <= 1:
+        # Sequential execution
+        for spec in run_specs:
+            algo, script, lat, lon, loc_name, days, seed, ts, dry, loc_cfg, alg_cfg, n_env = spec
+            status = _run_training(algo, script, lat, lon, loc_name, days, seed, ts, dry,
+                                   loc_cfg, alg_cfg, n_env)
+            _process_result(status, algo, lat, lon, loc_name, seed)
+    else:
+        # Parallel execution using ThreadPoolExecutor (subprocesses bypass GIL)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+            future_to_spec = {
+                ex.submit(_run_training, *spec): spec
+                for spec in run_specs
+            }
+            for fut in concurrent.futures.as_completed(future_to_spec):
+                spec = future_to_spec[fut]
+                algo, script, lat, lon, loc_name, days, seed, ts, dry, loc_cfg, alg_cfg, n_env = spec
+                try:
+                    status = fut.result()
+                except Exception as e:
+                    logger.error("Exception for %s seed=%d: %s", algo, seed, e)
+                    status = "failed"
+                _process_result(status, algo, lat, lon, loc_name, seed)
 
     # Write manifest
     manifest_path = Path(args.manifest)

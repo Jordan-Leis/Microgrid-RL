@@ -1,9 +1,19 @@
 import argparse
+import functools
 import os
 import yaml
 from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import DummyVecEnv
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 from scripts.train_common import build_env
+
+
+def _make_single_env(cfg_path, lat, lon, days, start, end, seed, location_cfg, env_idx):
+    """Module-level factory for SubprocVecEnv picklability. Each worker gets seed offset."""
+    from scripts.train_common import build_env as _build_env
+    from stable_baselines3.common.monitor import Monitor as _Monitor
+    env = _build_env(cfg_path, lat, lon, days, start=start, end=end,
+                     seed=seed + env_idx, location_cfg_path=location_cfg)
+    return _Monitor(env)
 from scripts.metrics_logger import MetricsLogger, make_run_id
 from scripts.callbacks import StructuredMetricsCallback
 
@@ -23,7 +33,7 @@ def main():
     ap.add_argument('--lat', type=float, required=True)
     ap.add_argument('--lon', type=float, required=True)
     ap.add_argument('--days', type=int, default=180)
-    ap.add_argument('--cfg', type=str, default='configs/rppo.yaml')
+    ap.add_argument('--cfg', type=str, default='configs/default.yaml')
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--total_timesteps', type=int, default=500_000)
     ap.add_argument('--start', type=str, default='2019-01-01', help='Training data start date')
@@ -48,7 +58,17 @@ def main():
     ap.add_argument('--ent-coef', type=float, default=0.0, help='Entropy coefficient')
     ap.add_argument('--vf-coef', type=float, default=0.5, help='Value function coefficient')
     ap.add_argument('--max-grad-norm', type=float, default=0.5, help='Max gradient norm')
+    ap.add_argument('--location_cfg', type=str, default=None, help='Location-specific config override YAML')
+    ap.add_argument('--cfg-algo', type=str, default=None, help='Algorithm hyperparameter config YAML')
+    ap.add_argument('--n-envs', type=int, default=1, help='Parallel envs: >1 uses SubprocVecEnv for faster data collection')
     args = ap.parse_args()
+
+    # Apply algo HP config (overrides arg defaults with tuned values for the paper)
+    if args.cfg_algo and os.path.exists(args.cfg_algo):
+        _hp = yaml.safe_load(open(args.cfg_algo))
+        for _k, _v in _hp.items():
+            if hasattr(args, _k):
+                setattr(args, _k, _v)
 
     # Load config for metrics/env parameters
     cfg = yaml.safe_load(open(args.cfg, 'r'))
@@ -67,12 +87,10 @@ def main():
         config_path=args.cfg
     )
 
-    def make_env():
-        env = build_env(args.cfg, args.lat, args.lon, args.days,
-                        start=args.start, end=args.end)
-        return Monitor(env)
-
-    env = DummyVecEnv([make_env])
+    env_fns = [functools.partial(_make_single_env, args.cfg, args.lat, args.lon, args.days,
+                                  args.start, args.end, args.seed, args.location_cfg, i)
+               for i in range(args.n_envs)]
+    env = SubprocVecEnv(env_fns, start_method='fork') if args.n_envs > 1 else DummyVecEnv(env_fns)
 
     # Build policy kwargs
     policy_kwargs = {}
@@ -106,6 +124,7 @@ def main():
             env,
             seed=args.seed,
             verbose=1,
+            device='auto',
             n_steps=args.n_steps,
             batch_size=args.batch_size,
             learning_rate=args.learning_rate,
@@ -126,6 +145,7 @@ def main():
             env,
             seed=args.seed,
             verbose=1,
+            device='auto',
             n_steps=args.n_steps,
             batch_size=args.batch_size,
             learning_rate=args.learning_rate,

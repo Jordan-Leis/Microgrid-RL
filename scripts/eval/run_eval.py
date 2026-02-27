@@ -7,6 +7,7 @@ Usage:
 """
 from __future__ import annotations
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import logging
@@ -160,10 +161,21 @@ def evaluate_run(
     # Registry labels
     reg = ALGO_REGISTRY.get(algo, {"on_policy": None, "policy_arch": "FNN"})
 
+    # Compute evenly-spaced start offsets across the full eval dataset so each episode
+    # covers a different season of the held-out year → reward_std becomes non-zero.
+    _inner_env = env.unwrapped if hasattr(env, 'unwrapped') else env
+    _n_rows = len(_inner_env.df)
+    _ep_steps = getattr(_inner_env, '_episode_steps', _n_rows)
+    _max_start = max(0, _n_rows - _ep_steps)
+    if eval_episodes > 1:
+        _offsets = [int(i * _max_start / (eval_episodes - 1)) for i in range(eval_episodes)]
+    else:
+        _offsets = [0]
+
     # Run episodes
     rows = []
     for ep in range(eval_episodes):
-        obs, _info = env.reset(seed=seed + ep)
+        obs, _info = env.reset(seed=seed + ep, options={'start_offset': _offsets[ep]})
         done = False
         state = None
         episode_start = True
@@ -273,11 +285,13 @@ def main() -> None:
     p.add_argument("--models-root", default="outputs/metrics", help="Root dir with {run_id}/ subdirs")
     p.add_argument("--algorithms", default=None, help="Comma-separated algorithm names")
     p.add_argument("--seeds", default=None, help="Comma-separated seed ints")
-    p.add_argument("--eval-episodes", type=int, default=50)
+    p.add_argument("--eval-episodes", type=int, default=6)
     p.add_argument("--deterministic", action="store_true", default=True)
     p.add_argument("--out-dir", default="results/raw")
     p.add_argument("--run-manifest", default=None, help="JSON file listing run_ids to evaluate")
     p.add_argument("--overwrite", action="store_true", default=False)
+    p.add_argument("--jobs", type=int, default=1,
+                   help="Number of runs to evaluate in parallel (default: 1 = sequential)")
     args = p.parse_args()
 
     models_root = Path(args.models_root)
@@ -301,15 +315,30 @@ def main() -> None:
         sys.exit(2)
 
     n_ok = n_skip = n_fail = 0
-    for run_id in run_ids:
-        ok = evaluate_run(
-            run_id, models_root, models_dir, out_dir,
-            args.eval_episodes, args.deterministic, args.overwrite
-        )
-        if ok:
-            n_ok += 1
-        else:
-            n_fail += 1
+    eval_args = (models_root, models_dir, out_dir, args.eval_episodes, args.deterministic, args.overwrite)
+
+    if args.jobs <= 1:
+        for run_id in run_ids:
+            ok = evaluate_run(run_id, *eval_args)
+            if ok:
+                n_ok += 1
+            else:
+                n_fail += 1
+    else:
+        logger.info("Parallel eval: %d jobs", args.jobs)
+        with concurrent.futures.ProcessPoolExecutor(max_workers=args.jobs) as ex:
+            futures = {ex.submit(evaluate_run, rid, *eval_args): rid for rid in run_ids}
+            for fut in concurrent.futures.as_completed(futures):
+                rid = futures[fut]
+                try:
+                    ok = fut.result()
+                    if ok:
+                        n_ok += 1
+                    else:
+                        n_fail += 1
+                except Exception as e:
+                    logger.error("Exception evaluating %s: %s", rid, e)
+                    n_fail += 1
 
     logger.info("Done. Evaluated=%d  Skipped=%d  Failed=%d", n_ok, n_skip, n_fail)
     if n_fail > 0:

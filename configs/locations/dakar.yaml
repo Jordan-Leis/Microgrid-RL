@@ -1,0 +1,16 @@
+# Location: Dakar, Senegal (Atlantic Coast) — lat 14.7167, lon -17.4677
+# Climate: Maritime/monsoon | Peak sun hours: ~6 h/day
+# Sizing rationale: good coastal sun, short dry season; moderate sizing with smaller load.
+solar:
+  panel_area_m2: 45.0
+
+battery:
+  capacity_kwh: 70.0
+  max_charge_kw: 18.0
+  max_discharge_kw: 18.0
+
+diesel:
+  rated_kw: 25.0
+
+load:
+  base_kwh_per_hour: 1.5

@@ -76,14 +76,18 @@ class StructuredMetricsCallback(BaseCallback):
             print("Warning: wandb requested but not installed. Install with: pip install wandb")
             self.use_wandb = False
         
-        # Episode tracking
-        self.episode_accumulator = EpisodeMetricsAccumulator()
+        # Episode tracking (one accumulator per env, initialized in _on_training_start)
+        self.episode_accumulators: list[EpisodeMetricsAccumulator] = []
         self.episode_count = 0
         self.completed_episodes_metrics = []
         
     def _on_training_start(self) -> None:
         """Called at the beginning of training."""
         self.metrics_logger.open_csv()
+
+        # Initialize one accumulator per env
+        n_envs = getattr(self.training_env, 'num_envs', 1)
+        self.episode_accumulators = [EpisodeMetricsAccumulator() for _ in range(n_envs)]
         
         # Initialize W&B if enabled
         if self.use_wandb:
@@ -103,34 +107,31 @@ class StructuredMetricsCallback(BaseCallback):
     def _on_step(self) -> bool:
         """
         Called at each step.
-        
+
         Returns:
             bool: If False, training stops
         """
-        # Get info from last step
-        if len(self.locals.get('infos', [])) > 0:
-            info = self.locals['infos'][0]  # First env in vectorized env
-            reward = self.locals['rewards'][0]
-            done = self.locals['dones'][0]
-            
-            # Accumulate episode metrics
-            self.episode_accumulator.update(reward, info)
-            
-            # Check if episode finished
+        infos   = self.locals.get('infos', [])
+        rewards = self.locals.get('rewards', [])
+        dones   = self.locals.get('dones', [])
+
+        # Grow accumulator list if env count changed (shouldn't happen, but guard it)
+        while len(self.episode_accumulators) < len(infos):
+            self.episode_accumulators.append(EpisodeMetricsAccumulator())
+
+        for i, (info, reward, done) in enumerate(zip(infos, rewards, dones)):
+            self.episode_accumulators[i].update(reward, info)
+
             if done:
-                # Get episode metrics
-                ep_metrics = self.episode_accumulator.get_episode_metrics(
+                ep_metrics = self.episode_accumulators[i].get_episode_metrics(
                     diesel_cost_per_liter=self.diesel_cost_per_liter,
                     co2_kg_per_liter=self.co2_kg_per_liter,
                     step_hours=self.step_hours,
                     battery_capacity_kwh=self.battery_capacity_kwh
                 )
-                
                 self.completed_episodes_metrics.append(ep_metrics)
                 self.episode_count += 1
-                
-                # Reset for next episode
-                self.episode_accumulator.reset()
+                self.episode_accumulators[i].reset()
         
         # Log at specified frequency
         if self.num_timesteps % self.log_freq == 0:
@@ -153,14 +154,20 @@ class StructuredMetricsCallback(BaseCallback):
         if self.completed_episodes_metrics:
             # Use rolling average of last few episodes
             recent_episodes = self.completed_episodes_metrics[-10:]
-            
-            for key in ['unmet_kwh', 'diesel_liters', 'curtailment_kwh', 
-                       'solar_total_kwh', 'soc_mean', 'blackout_hours',
-                       'diesel_cost', 'co2_emissions_kg', 'battery_cycles']:
-                values = [ep.get(key, np.nan) for ep in recent_episodes 
+
+            for key in ['total_reward', 'episode_length',
+                        'unmet_kwh', 'diesel_liters', 'curtailment_kwh',
+                        'solar_total_kwh', 'soc_mean', 'blackout_hours',
+                        'diesel_cost', 'co2_emissions_kg', 'battery_cycles']:
+                values = [ep.get(key, np.nan) for ep in recent_episodes
                          if ep.get(key, '') != '']
                 if values:
                     metrics[key] = np.mean(values)
+
+            # Derive mean_reward (rolling mean of per-episode total reward)
+            # Only override if SB3 didn't already provide rollout/ep_rew_mean
+            if 'mean_reward' not in metrics and 'total_reward' in metrics:
+                metrics['mean_reward'] = metrics['total_reward']
         
         # Optional: Evaluate on eval_env
         if self.eval_env is not None:

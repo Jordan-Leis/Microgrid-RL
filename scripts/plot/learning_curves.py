@@ -112,8 +112,8 @@ def plot_learning_curves(
         else:
             # Average across seeds on a common timestep index
             merged = frames[0].set_index("timestep")[["mean_reward"]]
-            for f in frames[1:]:
-                merged = merged.join(f.set_index("timestep")[["mean_reward"]], how="outer", rsuffix="_r")
+            for i, f in enumerate(frames[1:], start=1):
+                merged = merged.join(f.set_index("timestep")[["mean_reward"]], how="outer", rsuffix=f"_{i}")
             mean_y = merged.mean(axis=1)
             mean_y_smoothed = _smooth(mean_y, smooth_window)
             ax.plot(

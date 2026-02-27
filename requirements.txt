@@ -12,6 +12,7 @@ tqdm>=4.66
 rainflow
 scipy>=1.11
 pyarrow>=14
+pvlib>=0.10.5
 
 # Optional - W&B integration
 wandb

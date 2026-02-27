@@ -1,0 +1,16 @@
+# Location: Addis Ababa, Ethiopia (Highland) — lat 9.0300, lon 38.7400
+# Climate: Highland/montane (2300 m a.s.l.) | Peak sun hours: ~6 h/day
+# Sizing rationale: good irradiance at altitude, moderate seasonal variability → standard sizing.
+solar:
+  panel_area_m2: 50.0
+
+battery:
+  capacity_kwh: 80.0
+  max_charge_kw: 20.0
+  max_discharge_kw: 20.0
+
+diesel:
+  rated_kw: 30.0
+
+load:
+  base_kwh_per_hour: 1.6

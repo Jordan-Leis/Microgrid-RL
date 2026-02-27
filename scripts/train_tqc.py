@@ -5,13 +5,20 @@ TQC (Truncated Quantile Critics) training script for Microgrid RL.
 TQC is an extension of SAC that uses quantile regression for the critic,
 providing better uncertainty estimation and often improved performance.
 """
-import argparse, os, yaml
+import argparse, functools, os, yaml
 from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import DummyVecEnv
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 from sb3_contrib import TQC
 from scripts.train_common import build_env
 from scripts.metrics_logger import MetricsLogger, make_run_id
 from scripts.callbacks import StructuredMetricsCallback
+
+
+def _make_single_env(cfg_path, lat, lon, days, start, end, seed, location_cfg, env_idx):
+    """Module-level factory for SubprocVecEnv picklability. Each worker gets seed offset."""
+    env = build_env(cfg_path, lat, lon, days, start=start, end=end,
+                    seed=seed + env_idx, location_cfg_path=location_cfg)
+    return Monitor(env)
 
 def main():
     ap = argparse.ArgumentParser(description="Train TQC agent for microgrid control")
@@ -36,7 +43,14 @@ def main():
     ap.add_argument('--gamma', type=float, default=0.99, help='Discount factor')
     ap.add_argument('--n_quantiles', type=int, default=25, help='Number of quantiles for TQC')
     ap.add_argument('--top_quantiles_to_drop', type=int, default=2, help='Number of top quantiles to drop per net')
+    ap.add_argument('--location_cfg', type=str, default=None, help='Location-specific config override YAML')
+    ap.add_argument('--cfg-algo', type=str, default=None, help='Algorithm hyperparameter config YAML')
+    ap.add_argument('--n-envs', type=int, default=1, help='Parallel envs: >1 uses SubprocVecEnv for faster GPU feeding')
     args = ap.parse_args()
+
+    # Load algo HP config — passed as **hp to TQC constructor so all keys apply (train_freq,
+    # gradient_steps, policy_kwargs, top_quantiles_to_drop, etc.)
+    hp: dict = (yaml.safe_load(open(args.cfg_algo)) or {}) if args.cfg_algo and os.path.exists(args.cfg_algo) else {}
 
     # Load config for metrics
     cfg = yaml.safe_load(open(args.cfg, 'r'))
@@ -55,25 +69,23 @@ def main():
         config_path=args.cfg
     )
 
-    def make_env():
-        env = build_env(args.cfg, args.lat, args.lon, args.days,
-                        start=args.start, end=args.end)
-        return Monitor(env)
+    env_fns = [functools.partial(_make_single_env, args.cfg, args.lat, args.lon, args.days,
+                                  args.start, args.end, args.seed, args.location_cfg, i)
+               for i in range(args.n_envs)]
+    env = SubprocVecEnv(env_fns, start_method='fork') if args.n_envs > 1 else DummyVecEnv(env_fns)
 
-    env = DummyVecEnv([make_env])
+    # Rename key: tqc.yaml uses top_quantiles_to_drop; TQC constructor expects top_quantiles_to_drop_per_net
+    if 'top_quantiles_to_drop' in hp:
+        hp['top_quantiles_to_drop_per_net'] = hp.pop('top_quantiles_to_drop')
 
-    # Create TQC model
+    # Create TQC model — **hp applies train_freq, gradient_steps, policy_kwargs, batch_size, etc.
     model = TQC(
         'MlpPolicy',
         env,
-        learning_rate=args.learning_rate,
-        buffer_size=args.buffer_size,
-        batch_size=args.batch_size,
-        tau=args.tau,
-        gamma=args.gamma,
-        top_quantiles_to_drop_per_net=args.top_quantiles_to_drop,
         verbose=1,
-        seed=args.seed
+        seed=args.seed,
+        device='auto',
+        **hp,
     )
 
     # Create callback with environment parameters from config
@@ -95,24 +107,13 @@ def main():
     os.makedirs('outputs/models', exist_ok=True)
     model_path = f'outputs/models/{run_id}.zip'
 
-    print(f"Training TQC agent")
-    print(f"Learning rate: {args.learning_rate}, Buffer size: {args.buffer_size}")
-    print(f"Batch size: {args.batch_size}, Tau: {args.tau}, Gamma: {args.gamma}")
-    print(f"Top quantiles to drop: {args.top_quantiles_to_drop}")
+    print(f"Training TQC agent — hyperparams: {hp}")
 
     model.learn(total_timesteps=args.total_timesteps, callback=callback)
     model.save(model_path)
 
     # Save summary
-    metrics_logger.save_summary({
-        'model_path': model_path,
-        'learning_rate': args.learning_rate,
-        'buffer_size': args.buffer_size,
-        'batch_size': args.batch_size,
-        'tau': args.tau,
-        'gamma': args.gamma,
-        'top_quantiles_to_drop': args.top_quantiles_to_drop
-    })
+    metrics_logger.save_summary({'model_path': model_path, **hp})
 
     print(f'Model saved to {model_path}')
     print(f'Metrics logged to {metrics_logger.run_dir}')

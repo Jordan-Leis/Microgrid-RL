@@ -1,0 +1,15 @@
+# RecurrentPPO hyperparameters tuned for year-length microgrid episodes (17,520 steps at 30-min)
+# hidden_size: 256 (larger LSTM for long temporal dependencies); n_layers: 2
+# batch_size: 512 for GPU efficiency with recurrent sequences
+n_steps: 512
+batch_size: 512
+learning_rate: 3.0e-4
+gamma: 0.99
+gae_lambda: 0.95
+clip_range: 0.2
+ent_coef: 0.01
+vf_coef: 0.5
+max_grad_norm: 0.5
+rnn_type: lstm
+hidden_size: 256
+n_layers: 2

@@ -4,15 +4,22 @@ DDPG (Deep Deterministic Policy Gradient) training script for Microgrid RL.
 DDPG is an off-policy actor-critic algorithm for continuous action spaces.
 It uses a deterministic policy and adds exploration noise during training.
 """
-import argparse, os, yaml
+import argparse, functools, os, yaml
 from stable_baselines3 import DDPG
 from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import DummyVecEnv
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 from stable_baselines3.common.noise import NormalActionNoise, OrnsteinUhlenbeckActionNoise
 import numpy as np
 from scripts.train_common import build_env
 from scripts.metrics_logger import MetricsLogger, make_run_id
 from scripts.callbacks import StructuredMetricsCallback
+
+
+def _make_single_env(cfg_path, lat, lon, days, start, end, seed, location_cfg, env_idx):
+    """Module-level factory for SubprocVecEnv picklability. Each worker gets seed offset."""
+    env = build_env(cfg_path, lat, lon, days, start=start, end=end,
+                    seed=seed + env_idx, location_cfg_path=location_cfg)
+    return Monitor(env)
 
 def main():
     ap = argparse.ArgumentParser(description="Train DDPG agent for microgrid control")
@@ -38,7 +45,21 @@ def main():
     ap.add_argument('--batch_size', type=int, default=256, help='Batch size for training')
     ap.add_argument('--tau', type=float, default=0.005, help='Soft update coefficient for target networks')
     ap.add_argument('--gamma', type=float, default=0.99, help='Discount factor')
+    ap.add_argument('--location_cfg', type=str, default=None, help='Location-specific config override YAML')
+    ap.add_argument('--cfg-algo', type=str, default=None, help='Algorithm hyperparameter config YAML')
+    ap.add_argument('--n-envs', type=int, default=1, help='Parallel envs: >1 uses SubprocVecEnv for faster GPU feeding')
     args = ap.parse_args()
+
+    # Load algo HP config — extract noise params, pass remainder as **hp to DDPG constructor
+    hp: dict = {}
+    if args.cfg_algo and os.path.exists(args.cfg_algo):
+        hp = yaml.safe_load(open(args.cfg_algo)) or {}
+        # Noise params must be resolved before model construction; apply to args and strip from hp
+        if 'noise_type' in hp:
+            args.noise_type = hp.pop('noise_type')
+        if 'noise_std' in hp:
+            args.noise_std = hp.pop('noise_std')
+        # Other CLI-mapped params: keep in hp dict so **hp goes to DDPG constructor directly
 
     # Load config for metrics
     cfg = yaml.safe_load(open(args.cfg, 'r'))
@@ -57,13 +78,11 @@ def main():
         config_path=args.cfg
     )
 
-    def make_env():
-        env = build_env(args.cfg, args.lat, args.lon, args.days,
-                        start=args.start, end=args.end)
-        return Monitor(env)
+    env_fns = [functools.partial(_make_single_env, args.cfg, args.lat, args.lon, args.days,
+                                  args.start, args.end, args.seed, args.location_cfg, i)
+               for i in range(args.n_envs)]
+    env = SubprocVecEnv(env_fns, start_method='fork') if args.n_envs > 1 else DummyVecEnv(env_fns)
 
-    env = DummyVecEnv([make_env])
-    
     # Get action space dimensions for noise
     n_actions = env.action_space.shape[-1]
     
@@ -81,20 +100,26 @@ def main():
             sigma=args.noise_std * np.ones(n_actions)
         )
     
-    # Create DDPG model
+    # Build final DDPG kwargs: CLI args as defaults, YAML overrides (YAML wins on conflict)
+    ddpg_kwargs: dict = {
+        'learning_rate': args.learning_rate,
+        'buffer_size':   args.buffer_size,
+        'batch_size':    args.batch_size,
+        'tau':           args.tau,
+        'gamma':         args.gamma,
+    }
+    ddpg_kwargs.update(hp)  # YAML values take precedence
+
     model = DDPG(
         'MlpPolicy',
         env,
         action_noise=action_noise,
-        learning_rate=args.learning_rate,
-        buffer_size=args.buffer_size,
-        batch_size=args.batch_size,
-        tau=args.tau,
-        gamma=args.gamma,
         verbose=1,
-        seed=args.seed
+        seed=args.seed,
+        device='auto',
+        **ddpg_kwargs,
     )
-    
+
     # Create callback with environment parameters from config
     callback = StructuredMetricsCallback(
         metrics_logger=metrics_logger,
