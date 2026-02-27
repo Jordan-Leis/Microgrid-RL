@@ -1,6 +1,9 @@
 # Location: Addis Ababa, Ethiopia (Highland) — lat 9.0300, lon 38.7400
 # Climate: Highland/montane (2300 m a.s.l.) | Peak sun hours: ~6 h/day
 # Sizing rationale: good irradiance at altitude, moderate seasonal variability → standard sizing.
+location:
+  tz: Africa/Addis_Ababa
+
 solar:
   panel_area_m2: 50.0
 

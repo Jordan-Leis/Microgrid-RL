@@ -1,6 +1,9 @@
 # Location: Niamey, Niger (Sahel) — lat 13.5116, lon 2.1254
 # Climate: Semi-arid | Peak sun hours: ~7 h/day
 # Sizing rationale: high irradiance → smaller panel area; lower seasonal variability → smaller battery.
+location:
+  tz: Africa/Niamey
+
 solar:
   panel_area_m2: 40.0
 
