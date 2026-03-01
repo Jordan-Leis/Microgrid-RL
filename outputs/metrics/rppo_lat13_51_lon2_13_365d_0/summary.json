@@ -1,0 +1,14 @@
+{
+  "run_id": "rppo_lat13_51_lon2_13_365d_0",
+  "algorithm": "rppo",
+  "scenario": "lat13_51_lon2_13_365d",
+  "seed": 0,
+  "training_time_seconds": 10552.806534290314,
+  "total_timesteps": 750080,
+  "total_episodes": 42,
+  "final_mean_reward": -217585.21875,
+  "final_unmet_kwh": 2982.1277149153993,
+  "final_diesel_liters": 18559.367417951744,
+  "final_co2_kg": 49739.10468011068,
+  "model_path": "outputs/models/rppo_lat13_51_lon2_13_365d_0.zip"
+}

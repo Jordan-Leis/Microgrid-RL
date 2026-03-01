@@ -1,0 +1,21 @@
+{
+  "run_id": "ddpg_lat6_71_lonm1_35_365d_3",
+  "algorithm": "ddpg",
+  "scenario": "lat6_71_lonm1_35_365d",
+  "seed": 3,
+  "training_time_seconds": 2180.827998161316,
+  "total_timesteps": 750080,
+  "total_episodes": 42,
+  "final_mean_reward": -193804.8125,
+  "final_unmet_kwh": 2029.6122890282982,
+  "final_diesel_liters": 19488.076324517882,
+  "final_co2_kg": 52228.04454970792,
+  "model_path": "outputs/models/ddpg_lat6_71_lonm1_35_365d_3.zip",
+  "noise_type": "ou",
+  "noise_std": 0.15,
+  "learning_rate": 0.001,
+  "buffer_size": 1000000,
+  "batch_size": 256,
+  "tau": 0.005,
+  "gamma": 0.99
+}

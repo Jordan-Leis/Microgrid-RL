@@ -1,0 +1,14 @@
+{
+  "run_id": "ppo_lat13_51_lon2_13_365d_4",
+  "algorithm": "ppo",
+  "scenario": "lat13_51_lon2_13_365d",
+  "seed": 4,
+  "training_time_seconds": 6305.75584602356,
+  "total_timesteps": 753664,
+  "total_episodes": 43,
+  "final_mean_reward": -271266.8125,
+  "final_unmet_kwh": 4869.8708679976025,
+  "final_diesel_liters": 17588.382602148697,
+  "final_co2_kg": 47136.86537375851,
+  "model_path": "outputs/models/ppo_lat13_51_lon2_13_365d_4.zip"
+}

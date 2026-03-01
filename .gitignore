@@ -9,9 +9,29 @@ build/
 data/cache/
 data/raw/
 data/processed/
-outputs/
-runs/
 .ipynb_checkpoints/
 .DS_Store
 Thumbs.db
 wandb/
+
+# Trained model checkpoints (large binary files — use study_manifest.json to reproduce)
+outputs/models/
+
+# Cited reference PDFs (not project source)
+References/
+
+# Speckit feature specs (tooling, not project source)
+specs/
+
+# Claude Code / speckit tooling (not project source)
+CLAUDE.md
+.claude/
+.specify/
+.github/agents/
+.github/prompts/
+
+# Editor / IDE settings
+.vscode/
+
+# Windows download zone identifier metadata (files named *.pdf:Zone.Identifier etc.)
+*:Zone.Identifier

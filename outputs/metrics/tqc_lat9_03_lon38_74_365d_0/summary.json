@@ -1,0 +1,29 @@
+{
+  "run_id": "tqc_lat9_03_lon38_74_365d_0",
+  "algorithm": "tqc",
+  "scenario": "lat9_03_lon38_74_365d",
+  "seed": 0,
+  "training_time_seconds": 7743.530933141708,
+  "total_timesteps": 750080,
+  "total_episodes": 42,
+  "final_mean_reward": -179425.109375,
+  "final_unmet_kwh": 6.226588471396651,
+  "final_diesel_liters": 26028.34763018364,
+  "final_co2_kg": 69755.97164889215,
+  "model_path": "outputs/models/tqc_lat9_03_lon38_74_365d_0.zip",
+  "learning_rate": 0.0003,
+  "buffer_size": 500000,
+  "batch_size": 4096,
+  "tau": 0.005,
+  "gamma": 0.99,
+  "train_freq": 256,
+  "gradient_steps": 16,
+  "policy_kwargs": {
+    "net_arch": [
+      256,
+      256
+    ],
+    "use_sde": false
+  },
+  "top_quantiles_to_drop_per_net": 2
+}

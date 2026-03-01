@@ -1,0 +1,19 @@
+{
+  "run_id": "sac_lat6_71_lonm1_35_365d_2",
+  "algorithm": "sac",
+  "on_policy": false,
+  "policy_arch": "FNN",
+  "scenario": "lat6_71_lonm1_35_365d",
+  "lat": 6.71,
+  "lon": -1.35,
+  "days": 365,
+  "seed": 2,
+  "eval_episodes": 6,
+  "checkpoint_step": 750080,
+  "config_path": "/home/cooljordan/Microgrid-RL/outputs/metrics/sac_lat6_71_lonm1_35_365d_2/config.yaml",
+  "config_hash": "37034617bede99d7c974f360f921a0042cdbdf5fc464fe8967d2260311ca5cf6",
+  "git_commit": "fc398fc1bb12b134603fc5df4f2b017fe0322e07",
+  "timestamp_utc": "2026-02-28T19:55:21Z",
+  "model_path": "/home/cooljordan/Microgrid-RL/outputs/models/sac_lat6_71_lonm1_35_365d_2.zip",
+  "env_version": "unknown"
+}

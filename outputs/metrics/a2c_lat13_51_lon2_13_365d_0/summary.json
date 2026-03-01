@@ -1,0 +1,14 @@
+{
+  "run_id": "a2c_lat13_51_lon2_13_365d_0",
+  "algorithm": "a2c",
+  "scenario": "lat13_51_lon2_13_365d",
+  "seed": 0,
+  "training_time_seconds": 5498.057190179825,
+  "total_timesteps": 750080,
+  "total_episodes": 42,
+  "final_mean_reward": -233050.21875,
+  "final_unmet_kwh": 4100.695624300742,
+  "final_diesel_liters": 15023.40985634273,
+  "final_co2_kg": 40262.73841499852,
+  "model_path": "outputs/models/a2c_lat13_51_lon2_13_365d_0.zip"
+}

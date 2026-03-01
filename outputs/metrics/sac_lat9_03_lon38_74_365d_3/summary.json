@@ -1,0 +1,14 @@
+{
+  "run_id": "sac_lat9_03_lon38_74_365d_3",
+  "algorithm": "sac",
+  "scenario": "lat9_03_lon38_74_365d",
+  "seed": 3,
+  "training_time_seconds": 5330.554444551468,
+  "total_timesteps": 750080,
+  "total_episodes": 42,
+  "final_mean_reward": -179119.109375,
+  "final_unmet_kwh": 2.227156406574421,
+  "final_diesel_liters": 26041.471556719505,
+  "final_co2_kg": 69791.14377200829,
+  "model_path": "outputs/models/sac_lat9_03_lon38_74_365d_3.zip"
+}

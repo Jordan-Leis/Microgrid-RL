@@ -1,0 +1,14 @@
+{
+  "run_id": "ppo_lat6_71_lonm1_35_365d_4",
+  "algorithm": "ppo",
+  "scenario": "lat6_71_lonm1_35_365d",
+  "seed": 4,
+  "training_time_seconds": 5846.601451396942,
+  "total_timesteps": 753664,
+  "total_episodes": 43,
+  "final_mean_reward": -301224.8125,
+  "final_unmet_kwh": 5410.1100612281825,
+  "final_diesel_liters": 19369.913728269155,
+  "final_co2_kg": 51911.36879176133,
+  "model_path": "outputs/models/ppo_lat6_71_lonm1_35_365d_4.zip"
+}

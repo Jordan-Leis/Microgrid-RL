@@ -1,0 +1,19 @@
+{
+  "run_id": "ppo_lat0_39_lon9_45_365d_3",
+  "algorithm": "ppo",
+  "on_policy": true,
+  "policy_arch": "FNN",
+  "scenario": "lat0_39_lon9_45_365d",
+  "lat": 0.39,
+  "lon": 9.45,
+  "days": 365,
+  "seed": 3,
+  "eval_episodes": 6,
+  "checkpoint_step": 753664,
+  "config_path": "/home/cooljordan/Microgrid-RL/outputs/metrics/ppo_lat0_39_lon9_45_365d_3/config.yaml",
+  "config_hash": "37034617bede99d7c974f360f921a0042cdbdf5fc464fe8967d2260311ca5cf6",
+  "git_commit": "fc398fc1bb12b134603fc5df4f2b017fe0322e07",
+  "timestamp_utc": "2026-02-28T18:46:15Z",
+  "model_path": "/home/cooljordan/Microgrid-RL/outputs/models/ppo_lat0_39_lon9_45_365d_3.zip",
+  "env_version": "unknown"
+}
