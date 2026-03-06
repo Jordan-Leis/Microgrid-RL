@@ -78,14 +78,21 @@ def test_battery_cycle_accumulation():
 
 
 def test_degradation_penalty():
-    env = make_env()
-    env.degradation_weight = 1
-    env.reset()
+    action = [1.0, 0.0]
 
-    obs, r_no_cycle, terminated, truncated, info = env.step([0.0, 0.0])
-    obs, r_with_cycle, terminated, truncated, info = env.step([1.0, 0.0])
+    env_no_penalty = make_env()
+    env_no_penalty.degradation_weight = 0.0
+    env_no_penalty.reset(seed=123)
+    _, r_no_penalty, _, _, info_no_penalty = env_no_penalty.step(action)
 
-    assert r_with_cycle < r_no_cycle
+    env_with_penalty = make_env()
+    env_with_penalty.degradation_weight = 1.0
+    env_with_penalty.reset(seed=123)
+    _, r_with_penalty, _, _, info_with_penalty = env_with_penalty.step(action)
+
+    assert np.isclose(info_with_penalty["e_batt"], info_no_penalty["e_batt"])
+    assert abs(info_with_penalty["e_batt"]) > 0.0
+    assert r_with_penalty < r_no_penalty
 
 
 def test_temp_dependent_efficiency():

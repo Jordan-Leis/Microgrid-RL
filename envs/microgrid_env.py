@@ -5,7 +5,10 @@ import numpy as np
 import pandas as pd
 import gymnasium as gym
 from gymnasium import spaces
-import rainflow
+try:
+    import rainflow
+except ModuleNotFoundError:  # optional dependency used for terminal cycle counting
+    rainflow = None
 
 
 class MicrogridEnv(gym.Env):
@@ -440,6 +443,7 @@ class MicrogridEnv(gym.Env):
 
         self._t = min(next_t, len(self.df) - 1)
 
+        throughput_efc = (self.battery_cycle_kwh / (2.0 * self.batt_cap)) if self.batt_cap > 0 else 0.0
         info = {
             "e_solar": e_solar,
             "e_load": e_load,
@@ -448,9 +452,12 @@ class MicrogridEnv(gym.Env):
             "unmet_kwh": unmet,
             "curtail_kwh": curtailment,
             "liters_used": liters_used,
+            "litres_used": liters_used,   # alias for legacy scripts
+            "diesel_liters": liters_used,  # canonical eval/stats key
             "soc": self._soc,
             "fuel": self._fuel,
             "genset_on": bool(self._genset_on),
+            "diesel_on": bool(self._genset_on),  # alias for eval compatibility
             "diesel_load_frac": float(frac),
             "diesel_liters_per_kwh": float(lpkwh) if self._genset_on else 0.0,
             "startup_liters": float(liters_start),
@@ -458,26 +465,32 @@ class MicrogridEnv(gym.Env):
             "refuel_cost": float(refuel_cost),
             "maintenance_cost": float(maintenance_cost),
             "battery_cycle_kwh": float(self.battery_cycle_kwh),
+            "battery_cycles": float(throughput_efc),
         }
 
         # ------------------ Equivalent full cycles (Rainflow) ------------------ #
         if terminated or truncated:
-            try:
-                cycles = rainflow.count_cycles(self._soc_history)
-                equiv = 0.0
-                for c in cycles:
-                    # common format: (range, mean, count)
-                    if isinstance(c, (tuple, list)) and len(c) >= 3:
-                        rng, mean, count = c[0], c[1], c[2]
-                        equiv += float(rng) * float(count)
-                    else:
-                        # fallback: treat as a numeric range
-                        equiv += float(c)
-                self.equiv_full_cycles = equiv / 2.0
-            except Exception:
+            if rainflow is None:
                 self.equiv_full_cycles = None
+            else:
+                try:
+                    cycles = rainflow.count_cycles(self._soc_history)
+                    equiv = 0.0
+                    for c in cycles:
+                        # common format: (range, mean, count)
+                        if isinstance(c, (tuple, list)) and len(c) >= 3:
+                            rng, mean, count = c[0], c[1], c[2]
+                            equiv += float(rng) * float(count)
+                        else:
+                            # fallback: treat as a numeric range
+                            equiv += float(c)
+                    self.equiv_full_cycles = equiv / 2.0
+                except Exception:
+                    self.equiv_full_cycles = None
 
         info["equiv_full_cycles"] = self.equiv_full_cycles
+        if self.equiv_full_cycles is not None:
+            info["battery_cycles"] = float(self.equiv_full_cycles)
 
         return self._obs(), float(r), terminated, truncated, info
 

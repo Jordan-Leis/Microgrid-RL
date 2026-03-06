@@ -28,7 +28,7 @@ def parse_args():
    p.add_argument("--episodes", type=int, default=50)
    p.add_argument("--seed", type=int, default=0)
    p.add_argument("--out-dir", type=str, required=True)
-   p.add_argument("--deterministic", action="store_true", default=True) # or hardcode True...yes prob don't want stochastic?
+   p.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=True)
    return p.parse_args()
 
 
@@ -39,6 +39,7 @@ def compute_summary(df: pd.DataFrame):
 
 def main():
    args = parse_args()
+   print("[DEPRECATED] scripts/evaluate.py is legacy. Prefer: python -m scripts.eval.run_eval")
    out_dir = Path(args.out_dir)
    out_dir.mkdir(parents=True, exist_ok=True)
    np.random.seed(args.seed)
@@ -96,7 +97,7 @@ def main():
 
            ep_return += float(reward)
            ep_unmet += info.get("unmet_kwh", 0.0)
-           ep_litres += info.get("litres_used", 0.0)
+           ep_litres += info.get("diesel_liters", info.get("litres_used", info.get("liters_used", 0.0)))
            ep_len += 1
 
        rows.append({"episode": ep,
@@ -120,4 +121,3 @@ def main():
 
 if __name__ == "__main__":
    main()
-

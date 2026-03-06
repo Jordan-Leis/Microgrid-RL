@@ -1,6 +1,9 @@
 # Location: Kumasi, Ghana (Moist Savanna) — lat 6.7130, lon -1.3470
 # Climate: Moist savanna | Peak sun hours: ~5 h/day
 # Sizing rationale: moderate irradiance and two rainy seasons → standard sizing.
+location:
+  tz: Africa/Accra
+
 solar:
   panel_area_m2: 55.0
 

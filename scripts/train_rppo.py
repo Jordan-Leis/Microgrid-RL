@@ -4,7 +4,6 @@ import os
 import yaml
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
-from scripts.train_common import build_env
 
 
 def _make_single_env(cfg_path, lat, lon, days, start, end, seed, location_cfg, env_idx):
@@ -62,6 +61,7 @@ def main():
     ap.add_argument('--cfg-algo', type=str, default=None, help='Algorithm hyperparameter config YAML')
     ap.add_argument('--n-envs', type=int, default=1, help='Parallel envs: >1 uses SubprocVecEnv for faster data collection')
     args = ap.parse_args()
+    from scripts.train_common import load_effective_config, persist_effective_config
 
     # Apply algo HP config (overrides arg defaults with tuned values for the paper)
     if args.cfg_algo and os.path.exists(args.cfg_algo):
@@ -71,7 +71,7 @@ def main():
                 setattr(args, _k, _v)
 
     # Load config for metrics/env parameters
-    cfg = yaml.safe_load(open(args.cfg, 'r'))
+    cfg = load_effective_config(args.cfg, location_cfg_path=args.location_cfg)
 
     # Create scenario name if not provided
     scenario = args.scenario or f"lat{args.lat:.2f}_lon{args.lon:.2f}_{args.days}d"
@@ -86,6 +86,7 @@ def main():
         seed=args.seed,
         config_path=args.cfg
     )
+    persist_effective_config(metrics_logger.run_dir, cfg)
 
     env_fns = [functools.partial(_make_single_env, args.cfg, args.lat, args.lon, args.days,
                                   args.start, args.end, args.seed, args.location_cfg, i)
@@ -189,4 +190,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-

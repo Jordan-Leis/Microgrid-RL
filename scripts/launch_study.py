@@ -34,6 +34,11 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+try:
+    from scripts.location_registry import LOCATION_SPECS, LOCATION_BY_KEY
+except ModuleNotFoundError:
+    # Allow direct invocation: python scripts/launch_study.py
+    from location_registry import LOCATION_SPECS, LOCATION_BY_KEY
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -44,33 +49,13 @@ logger = logging.getLogger(__name__)
 
 # Use module invocation (python -m scripts.train_sac) so the import path
 # works correctly regardless of cwd, matching how the pipeline is run.
-ALGORITHMS: dict[str, str] = {
-    "sac":  "scripts.train_sac",
-    "ddpg": "scripts.train_ddpg",
-    "rppo": "scripts.train_rppo",
-    "tqc":  "scripts.train_tqc",
-    "ppo":  "scripts.train_ppo",
-    "a2c":  "scripts.train_a2c",
-}
+ALGORITHMS: tuple[str, ...] = ("sac", "ddpg", "rppo", "tqc", "ppo", "a2c")
 
 LOCATIONS: list[tuple[float, float, str]] = [
-    (13.5116,  2.1254, "Niamey"),
-    ( 6.7130, -1.3470, "Kumasi"),
-    ( 0.3901,  9.4536, "Libreville"),
-    ( 9.0300, 38.7400, "AddisAbaba"),
-    (14.7167,-17.4677, "Dakar"),
+    (loc.lat, loc.lon, loc.key) for loc in LOCATION_SPECS
 ]
-
-LOCATION_KEYS = {name.lower(): (lat, lon) for lat, lon, name in LOCATIONS}
-
-# Per-location equipment config overrides (Fix 6: uniform params replaced)
-LOCATION_CONFIGS: dict[str, str] = {
-    "niamey":     "configs/locations/niamey.yaml",
-    "kumasi":     "configs/locations/kumasi.yaml",
-    "libreville": "configs/locations/libreville.yaml",
-    "addisababa": "configs/locations/addis_ababa.yaml",
-    "dakar":      "configs/locations/dakar.yaml",
-}
+LOCATION_KEYS = {loc.key: (loc.lat, loc.lon) for loc in LOCATION_SPECS}
+LOCATION_CONFIGS: dict[str, str] = {loc.key: loc.location_cfg for loc in LOCATION_SPECS}
 
 # Per-algorithm tuned hyperparameter configs (Fix 7: default SB3 HPs replaced)
 ALGO_CONFIGS: dict[str, str] = {
@@ -102,7 +87,6 @@ def _model_exists(run_id: str) -> bool:
 
 def _run_training(
     algo: str,
-    script: str,
     lat: float,
     lon: float,
     loc_name: str,
@@ -122,7 +106,8 @@ def _run_training(
         return "skipped"
 
     cmd = [
-        sys.executable, "-m", script,
+        sys.executable, "-m", "scripts.train",
+        "--algo", algo,
         "--lat", str(lat),
         "--lon", str(lon),
         "--days", str(days),
@@ -167,7 +152,7 @@ def main() -> None:
                     help="Comma-separated algorithm names (default: all 6)")
     ap.add_argument("--locations", type=str, default=None,
                     help="Comma-separated location names from: "
-                         + ", ".join(name.lower() for _, _, name in LOCATIONS))
+                         + ", ".join(loc.key for loc in LOCATION_SPECS))
     ap.add_argument("--manifest", type=str, default="study_manifest.json",
                     help="Path to write/update the study manifest")
     ap.add_argument("--jobs", type=int, default=1,
@@ -186,9 +171,9 @@ def main() -> None:
         if unknown:
             logger.error("Unknown algorithm(s): %s. Valid: %s", unknown, list(ALGORITHMS))
             sys.exit(1)
-        algos = {a: ALGORITHMS[a] for a in requested}
+        algos = requested
     else:
-        algos = ALGORITHMS
+        algos = list(ALGORITHMS)
 
     if args.locations:
         requested_locs = [l.strip().lower() for l in args.locations.split(",")]
@@ -197,11 +182,10 @@ def main() -> None:
             logger.error("Unknown location(s): %s. Valid: %s",
                          unknown_locs, list(LOCATION_KEYS))
             sys.exit(1)
-        locations = [(LOCATION_KEYS[l][0], LOCATION_KEYS[l][1], l)
+        locations = [(LOCATION_BY_KEY[l].lat, LOCATION_BY_KEY[l].lon, l)
                      for l in requested_locs]
     else:
-        # Use canonical names (lowercase) for config lookup
-        locations = [(lat, lon, name.lower()) for lat, lon, name in LOCATIONS]
+        locations = [(loc.lat, loc.lon, loc.key) for loc in LOCATION_SPECS]
 
     total = len(algos) * len(locations) * len(seeds)
     logger.info("Study: %d algos × %d locations × %d seeds = %d runs",
@@ -215,9 +199,9 @@ def main() -> None:
 
     # Build list of all run specs
     run_specs = [
-        (algo, script, lat, lon, loc_name, args.days, seed, args.total_timesteps,
+        (algo, lat, lon, loc_name, args.days, seed, args.total_timesteps,
          args.dry_run, LOCATION_CONFIGS.get(loc_name), ALGO_CONFIGS.get(algo), args.n_envs)
-        for algo, script in algos.items()
+        for algo in algos
         for lat, lon, loc_name in locations
         for seed in seeds
     ]
@@ -252,8 +236,8 @@ def main() -> None:
     if args.jobs <= 1:
         # Sequential execution
         for spec in run_specs:
-            algo, script, lat, lon, loc_name, days, seed, ts, dry, loc_cfg, alg_cfg, n_env = spec
-            status = _run_training(algo, script, lat, lon, loc_name, days, seed, ts, dry,
+            algo, lat, lon, loc_name, days, seed, ts, dry, loc_cfg, alg_cfg, n_env = spec
+            status = _run_training(algo, lat, lon, loc_name, days, seed, ts, dry,
                                    loc_cfg, alg_cfg, n_env)
             _process_result(status, algo, lat, lon, loc_name, seed)
     else:
@@ -265,7 +249,7 @@ def main() -> None:
             }
             for fut in concurrent.futures.as_completed(future_to_spec):
                 spec = future_to_spec[fut]
-                algo, script, lat, lon, loc_name, days, seed, ts, dry, loc_cfg, alg_cfg, n_env = spec
+                algo, lat, lon, loc_name, days, seed, ts, dry, loc_cfg, alg_cfg, n_env = spec
                 try:
                     status = fut.result()
                 except Exception as e:

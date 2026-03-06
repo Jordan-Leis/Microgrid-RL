@@ -7,6 +7,7 @@ Usage:
 """
 from __future__ import annotations
 import argparse
+import csv
 import concurrent.futures
 import hashlib
 import json
@@ -15,22 +16,11 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
-import torch
-from stable_baselines3 import SAC, A2C, DDPG, PPO
-from stable_baselines3.common.base_class import BaseAlgorithm
 
-try:
-    from sb3_contrib import RecurrentPPO, TQC
-    SB3_CONTRIB_AVAILABLE = True
-except ImportError:
-    RecurrentPPO = None
-    TQC = None
-    SB3_CONTRIB_AVAILABLE = False
-
-from scripts.train_common import build_env
 from scripts.eval.algo_registry import ALGO_REGISTRY, parse_scenario
 from scripts.eval.collect_runs import collect_runs
 
@@ -42,6 +32,16 @@ DIESEL_ALIASES = {
     "litres_used": "diesel_liters",
     "liters_used": "diesel_liters",
 }
+
+
+def _diesel_liters(info: dict) -> float:
+    return float(
+        info.get("diesel_liters", info.get("litres_used", info.get("liters_used", 0.0)))
+    )
+
+
+def _diesel_on(info: dict) -> bool:
+    return bool(info.get("diesel_on", info.get("genset_on", False)))
 
 
 def _get_git_commit() -> str:
@@ -60,23 +60,31 @@ def _hash_file(path: Path) -> str:
     return sha.hexdigest()
 
 
-def _load_model(algo: str, model_path: Path, env) -> tuple[BaseAlgorithm, bool]:
+def _load_model(algo: str, model_path: Path, env) -> tuple[Any, bool]:
     """Load SB3 model and return (model, is_recurrent)."""
     if algo == "sac":
+        from stable_baselines3 import SAC
         return SAC.load(str(model_path), env=env), False
     elif algo == "a2c":
+        from stable_baselines3 import A2C
         return A2C.load(str(model_path), env=env), False
     elif algo == "ddpg":
+        from stable_baselines3 import DDPG
         return DDPG.load(str(model_path), env=env), False
     elif algo == "ppo":
+        from stable_baselines3 import PPO
         return PPO.load(str(model_path), env=env), False
     elif algo == "rppo":
-        if not SB3_CONTRIB_AVAILABLE:
-            raise ImportError("sb3-contrib required for rppo")
+        try:
+            from sb3_contrib import RecurrentPPO
+        except ImportError as e:
+            raise ImportError("sb3-contrib required for rppo") from e
         return RecurrentPPO.load(str(model_path), env=env), True
     elif algo == "tqc":
-        if not SB3_CONTRIB_AVAILABLE:
-            raise ImportError("sb3-contrib required for tqc")
+        try:
+            from sb3_contrib import TQC
+        except ImportError as e:
+            raise ImportError("sb3-contrib required for tqc") from e
         return TQC.load(str(model_path), env=env), False
     else:
         raise ValueError(f"Unsupported algorithm: {algo}")
@@ -90,6 +98,7 @@ def evaluate_run(
     eval_episodes: int,
     deterministic: bool,
     overwrite: bool,
+    rollout_logs_root: Path | None = None,
 ) -> bool:
     """Evaluate one run. Returns True on success, False on skip/failure."""
     run_out = out_dir / run_id
@@ -106,7 +115,9 @@ def evaluate_run(
     algo, scenario, seed_str = m.groups()
     seed = int(seed_str)
 
-    config_path = models_root / run_id / "config.yaml"
+    effective_config_path = models_root / run_id / "effective_config.yaml"
+    fallback_config_path = models_root / run_id / "config.yaml"
+    config_path = effective_config_path if effective_config_path.exists() else fallback_config_path
     summary_path = models_root / run_id / "summary.json"
     model_path = models_dir / f"{run_id}.zip"
 
@@ -114,7 +125,7 @@ def evaluate_run(
         logger.warning("Skipping %s — checkpoint missing at %s", run_id, model_path)
         return False
     if not config_path.exists():
-        logger.warning("Skipping %s — config.yaml missing", run_id)
+        logger.warning("Skipping %s — run config missing (%s)", run_id, config_path)
         return False
 
     # Parse scenario coords
@@ -149,8 +160,13 @@ def evaluate_run(
 
     # Build env and load model — use held-out 2024 data for evaluation
     np.random.seed(seed)
-    torch.manual_seed(seed)
     try:
+        import torch
+        torch.manual_seed(seed)
+    except Exception:
+        pass
+    try:
+        from scripts.train_common import build_env
         env = build_env(str(config_path), lat, lon, days,
                         start='2024-01-01', end='2024-12-31')
         model, is_recurrent = _load_model(algo, model_path, env)
@@ -174,6 +190,25 @@ def evaluate_run(
 
     # Run episodes
     rows = []
+    rollout_writer = None
+    rollout_fp = None
+    if rollout_logs_root is not None:
+        rollout_dir = rollout_logs_root / run_id
+        rollout_dir.mkdir(parents=True, exist_ok=True)
+        rollout_fp = (rollout_dir / "rollout.csv").open("w", newline="")
+        rollout_writer = csv.DictWriter(
+            rollout_fp,
+            fieldnames=[
+                "run_id", "episode", "step", "reward",
+                "e_solar", "e_load", "e_batt", "e_diesel",
+                "curtail_kwh", "unmet_kwh", "balance_residual_kwh",
+                "diesel_on", "diesel_liters", "soc", "fuel",
+            ],
+        )
+        rollout_writer.writeheader()
+
+    battery_capacity_kwh = float(getattr(_inner_env, "batt_cap", 0.0))
+
     for ep in range(eval_episodes):
         obs, _info = env.reset(seed=seed + ep, options={'start_offset': _offsets[ep]})
         done = False
@@ -183,7 +218,7 @@ def evaluate_run(
         ep_return = 0.0
         ep_unmet = 0.0
         ep_litres = 0.0
-        ep_battery_cycles = 0.0
+        ep_battery_throughput_kwh = 0.0
         ep_len = 0
 
         # Diesel toggle tracking
@@ -213,26 +248,54 @@ def evaluate_run(
                     info[canonical] = info[alias]
 
             ep_unmet += info.get("unmet_kwh", 0.0)
-            ep_litres += info.get("diesel_liters", info.get("litres_used", info.get("liters_used", 0.0)))
+            ep_litres += _diesel_liters(info)
 
-            # Battery cycles (accumulate throughput, compute EFC at episode end)
-            ep_battery_cycles_step = info.get("e_batt", 0.0)
-            if ep_battery_cycles_step > 0:
-                ep_battery_cycles += ep_battery_cycles_step
+            ep_battery_throughput_kwh += abs(float(info.get("e_batt", 0.0)))
 
             # Diesel toggle
-            diesel_now = bool(info.get("diesel_on", False))
+            diesel_now = _diesel_on(info)
             if diesel_now != diesel_prev:
                 toggle_count += 1
                 if diesel_now:
                     starts_count += 1
             diesel_prev = diesel_now
 
+            if rollout_writer is not None:
+                e_solar = float(info.get("e_solar", 0.0))
+                e_load = float(info.get("e_load", 0.0))
+                e_batt = float(info.get("e_batt", 0.0))
+                e_diesel = float(info.get("e_diesel", 0.0))
+                curtail = float(info.get("curtail_kwh", 0.0))
+                unmet = float(info.get("unmet_kwh", 0.0))
+                supply = e_solar + max(0.0, e_batt) + e_diesel
+                sinks = e_load + max(0.0, -e_batt)
+                balance_residual = supply - sinks - curtail + unmet
+
+                rollout_writer.writerow({
+                    "run_id": run_id,
+                    "episode": ep,
+                    "step": ep_len - 1,
+                    "reward": float(reward),
+                    "e_solar": e_solar,
+                    "e_load": e_load,
+                    "e_batt": e_batt,
+                    "e_diesel": e_diesel,
+                    "curtail_kwh": curtail,
+                    "unmet_kwh": unmet,
+                    "balance_residual_kwh": balance_residual,
+                    "diesel_on": diesel_now,
+                    "diesel_liters": _diesel_liters(info),
+                    "soc": float(info.get("soc", np.nan)),
+                    "fuel": float(info.get("fuel", np.nan)),
+                })
+
         # Compute battery EFC if not provided directly
-        battery_cycles_val = info.get("battery_cycles", None)
+        battery_cycles_val = info.get("equiv_full_cycles", info.get("battery_cycles", None))
         if battery_cycles_val is None:
-            # Fallback: use accumulated e_batt / (2 * capacity) if available
-            battery_cycles_val = float(ep_battery_cycles)
+            if battery_capacity_kwh > 0:
+                battery_cycles_val = float(ep_battery_throughput_kwh / (2.0 * battery_capacity_kwh))
+            else:
+                battery_cycles_val = float("nan")
 
         rows.append({
             "run_id": run_id,
@@ -247,6 +310,8 @@ def evaluate_run(
         })
 
     env.close()
+    if rollout_fp is not None:
+        rollout_fp.close()
 
     # Write outputs
     run_out.mkdir(parents=True, exist_ok=True)
@@ -283,11 +348,14 @@ def main() -> None:
         description="Evaluate trained model checkpoints deterministically"
     )
     p.add_argument("--models-root", default="outputs/metrics", help="Root dir with {run_id}/ subdirs")
+    p.add_argument("--models-dir", default=None, help="Optional explicit path to model checkpoints")
     p.add_argument("--algorithms", default=None, help="Comma-separated algorithm names")
     p.add_argument("--seeds", default=None, help="Comma-separated seed ints")
     p.add_argument("--eval-episodes", type=int, default=6)
-    p.add_argument("--deterministic", action="store_true", default=True)
+    p.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--out-dir", default="results/raw")
+    p.add_argument("--rollout-logs", default=None,
+                   help="Optional output root for per-step rollout CSVs")
     p.add_argument("--run-manifest", default=None, help="JSON file listing run_ids to evaluate")
     p.add_argument("--overwrite", action="store_true", default=False)
     p.add_argument("--jobs", type=int, default=1,
@@ -296,8 +364,11 @@ def main() -> None:
 
     models_root = Path(args.models_root)
     out_dir = Path(args.out_dir)
-    repo_root = Path(".").resolve()
-    models_dir = repo_root / "outputs" / "models"
+    rollout_logs_root = Path(args.rollout_logs) if args.rollout_logs else None
+    if args.models_dir:
+        models_dir = Path(args.models_dir).resolve()
+    else:
+        models_dir = (models_root.resolve().parent / "models").resolve()
 
     # Parse filters
     algorithms = [a.strip() for a in args.algorithms.split(",")] if args.algorithms else None
@@ -308,14 +379,22 @@ def main() -> None:
         manifest = json.loads(Path(args.run_manifest).read_text())
         run_ids = manifest if isinstance(manifest, list) else manifest.get("run_ids", [])
     else:
-        run_ids = collect_runs(models_root, algorithms=algorithms, seeds=seeds)
+        run_ids = collect_runs(models_root, models_dir=models_dir, algorithms=algorithms, seeds=seeds)
 
     if not run_ids:
         logger.error("No run_ids found. Check --models-root and checkpoint availability.")
         sys.exit(2)
 
     n_ok = n_skip = n_fail = 0
-    eval_args = (models_root, models_dir, out_dir, args.eval_episodes, args.deterministic, args.overwrite)
+    eval_args = (
+        models_root,
+        models_dir,
+        out_dir,
+        args.eval_episodes,
+        args.deterministic,
+        args.overwrite,
+        rollout_logs_root,
+    )
 
     if args.jobs <= 1:
         for run_id in run_ids:

@@ -1,6 +1,9 @@
 # Location: Libreville, Gabon (Equatorial Rainforest) — lat 0.3901, lon 9.4536
 # Climate: Tropical rainforest | Peak sun hours: ~4 h/day
 # Sizing rationale: persistent cloud cover → larger panels; high multi-day variability → larger battery.
+location:
+  tz: Africa/Libreville
+
 solar:
   panel_area_m2: 70.0
 

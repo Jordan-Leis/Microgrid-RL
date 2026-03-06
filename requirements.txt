@@ -16,3 +16,4 @@ pvlib>=0.10.5
 
 # Optional - W&B integration
 wandb
+pytest>=8.0
